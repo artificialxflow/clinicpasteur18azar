@@ -27,7 +27,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="fa" dir="rtl">
+    <html lang="fa" dir="rtl" data-font-scale="balanced" suppressHydrationWarning>
       <body suppressHydrationWarning className="min-h-screen bg-slate-50 text-slate-900">
         <ClinicProvider>
           <PersistentAppFrame>{children}</PersistentAppFrame>

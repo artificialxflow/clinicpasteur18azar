@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -28,6 +28,7 @@ import {
   Sparkles,
   Stethoscope,
   Tags,
+  Type,
   User,
   UserPlus,
   Users,
@@ -250,6 +251,51 @@ const QUICK_DEPARTMENTS: Array<{ id: Department; href: string; label: string }> 
   { id: 'specialists', href: '/specialists', label: 'متخصصین' },
 ];
 
+type FontScale = 'compact' | 'balanced' | 'comfortable';
+
+const FONT_SCALE_STORAGE_KEY = 'pasteur_font_scale';
+
+const FONT_SCALE_OPTIONS: Array<{ id: FontScale; label: string }> = [
+  { id: 'compact', label: 'فشرده' },
+  { id: 'balanced', label: 'متعادل' },
+  { id: 'comfortable', label: 'درشت‌تر' },
+];
+
+const fontScaleListeners = new Set<() => void>();
+
+function readFontScaleSnapshot(): FontScale {
+  if (typeof window === 'undefined') return 'balanced';
+  const stored = window.localStorage.getItem(FONT_SCALE_STORAGE_KEY);
+  if (stored === 'compact' || stored === 'balanced' || stored === 'comfortable') {
+    return stored;
+  }
+  return 'balanced';
+}
+
+function subscribeFontScale(listener: () => void) {
+  fontScaleListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === FONT_SCALE_STORAGE_KEY) listener();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  return () => {
+    fontScaleListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
+function setPersistedFontScale(next: FontScale) {
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(FONT_SCALE_STORAGE_KEY, next);
+    document.documentElement.dataset.fontScale = next;
+  }
+  fontScaleListeners.forEach((fn) => fn());
+}
+
 const MENU_SPRING = {
   type: 'spring' as const,
   stiffness: 420,
@@ -309,6 +355,17 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
   const branchRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  const fontScale = useSyncExternalStore<FontScale>(
+    subscribeFontScale,
+    readFontScaleSnapshot,
+    () => 'balanced'
+  );
+
+  // Sync font scale attribute on root <html>
+  useEffect(() => {
+    document.documentElement.dataset.fontScale = fontScale;
+  }, [fontScale]);
 
   // Reset scroll position smoothly on route change
   useEffect(() => {
@@ -552,7 +609,7 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
     <MotionConfig reducedMotion="user">
       <div className="app-shell-frame h-dvh w-full overflow-hidden flex bg-slate-50/70 text-slate-900">
         {/* Desktop Persistent Sidebar */}
-        <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col border-e border-slate-200/80 h-full shrink-0 bg-white">
+        <aside className="no-print hidden lg:flex lg:w-[268px] lg:flex-col border-e border-slate-200/80 h-full shrink-0 bg-white">
           {renderSidebarContent('desktop')}
         </aside>
 
@@ -829,13 +886,51 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
                 </button>
 
                 {openPopover === 'profile' && (
-                  <div className="absolute end-0 mt-2 w-[calc(100vw-2rem)] sm:w-64 max-w-[calc(100vw-1.5rem)] bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
+                  <div className="absolute end-0 mt-2 w-[calc(100vw-2rem)] sm:w-72 max-w-[calc(100vw-1.5rem)] bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
                     <div className="p-3.5 border-b border-slate-100 bg-slate-50/70">
                       <div className="text-xs font-bold text-slate-900">
                         {currentUser?.displayName ?? 'کاربر'}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {ROLE_LABELS[activeRole]} · {DEPARTMENT_LABELS.dental} و سایر بخش‌ها
+                      </div>
+                    </div>
+
+                    {/* User-Selectable Font Size Control */}
+                    <div className="p-3 border-b border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-600">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Type className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>اندازه نمایش متن</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          {FONT_SCALE_OPTIONS.find((o) => o.id === fontScale)?.label}
+                        </span>
+                      </div>
+                      <div
+                        className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200/80"
+                        role="radiogroup"
+                        aria-label="تنظیم اندازه فونت سامانه"
+                      >
+                        {FONT_SCALE_OPTIONS.map((opt) => {
+                          const active = fontScale === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => setPersistedFontScale(opt.id)}
+                              className={`px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 

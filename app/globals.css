@@ -27,6 +27,24 @@
 
 @theme {
   --font-sans: "Shabnam", Tahoma, system-ui, -apple-system, sans-serif;
+
+  /* Calibrated Persian-friendly typographic scale (gentle, crisp, never bulky) */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.6;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.65;
+  --text-base: 1rem;
+  --text-base--line-height: 1.75;
+  --text-lg: 1.15625rem;
+  --text-lg--line-height: 1.55;
+
+  /* Sharper WCAG AA contrast for neutral muted text on white/light surfaces */
+  --color-slate-400: #64748b;
+  --color-slate-500: #475569;
+  --color-slate-600: #334155;
+  --color-slate-700: #1e293b;
+
+  /* Pasteur Plus Domain Tokens */
   --color-brand: #4f46e5;
   --color-brand-dark: #4338ca;
   --color-brand-soft: #e0e7ff;
@@ -35,7 +53,7 @@
   --color-canvas: #f8fafc;
   --color-surface: #ffffff;
   --color-ink: #0f172a;
-  --color-muted: #64748b;
+  --color-muted: #475569;
   --color-line: #e2e8f0;
   --color-emerald-accent: #059669;
   --color-amber-accent: #d97706;
@@ -45,21 +63,37 @@
 @layer base {
   html {
     font-family: "Shabnam", Tahoma, system-ui, sans-serif;
+    font-size: 16px;
     background-color: #f8fafc;
     color: #0f172a;
     scroll-behavior: smooth;
     scrollbar-gutter: stable;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
     letter-spacing: 0;
+  }
+
+  html[data-font-scale="compact"] {
+    font-size: 15px;
+  }
+
+  html[data-font-scale="balanced"] {
+    font-size: 16px;
+  }
+
+  html[data-font-scale="comfortable"] {
+    font-size: 17px;
   }
 
   body {
     font-family: "Shabnam", Tahoma, system-ui, sans-serif;
     background-color: #f8fafc;
     color: #0f172a;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    line-height: 1.65;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
     letter-spacing: 0;
   }
 
@@ -70,6 +104,33 @@
     font-family: "Shabnam", Tahoma, system-ui, sans-serif;
     letter-spacing: 0;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748b;
+    opacity: 0.85;
+  }
+}
+
+/* Gentle floor for micro labels so Persian glyphs stay crisp & scannable, while preserving 78mm receipt print */
+.text-\[10px\] {
+  font-size: 0.725rem;
+  line-height: 1.55;
+}
+
+.text-\[11px\] {
+  font-size: 0.785rem;
+  line-height: 1.6;
+}
+
+.thermal-receipt .text-\[10px\] {
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.thermal-receipt .text-\[11px\] {
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .tabular-nums {
