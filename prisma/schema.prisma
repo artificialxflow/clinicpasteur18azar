@@ -1,0 +1,518 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum StaffRole {
+  reception
+  manager
+  accountant
+  dentist
+  specialist_dentist
+  physician
+  specialist_physician
+  nurse
+}
+
+enum Department {
+  dental
+  emergency
+  laser
+  specialists
+}
+
+enum ShiftType {
+  morning
+  evening
+  night
+}
+
+enum VisitStatus {
+  open
+  final
+  void
+}
+
+enum DischargeType {
+  pending
+  free
+  insured
+}
+
+enum PaymentMethod {
+  insurance
+  pasteur_plus
+  cash
+  pos
+  card_transfer
+  check
+  credit
+  refund
+}
+
+enum EmergencyCategory {
+  gp_visit
+  nursing
+  equipment_drug
+}
+
+enum WarehouseType {
+  dental
+  emergency
+}
+
+enum CommissionType {
+  percent
+  fixed
+}
+
+enum DentalPaymentModel {
+  cash
+  pasteur_plus
+  corporate
+}
+
+model Branch {
+  id                     String                   @id @default(cuid())
+  code                   String                   @unique
+  name                   String
+  city                   String
+  address                String
+  phone                  String
+  active                 Boolean                  @default(true)
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+
+  userBranches           ClinicUserBranch[]
+  patients               ClinicPatient[]
+  dentalKardexes         DentalKardex[]
+  completedDentalItems   CompletedDentalService[]
+  emergencyEncounters    EmergencyEncounter[]
+  warehouseItems         WarehouseItem[]
+  stockMovements         StockMovement[]
+  invoices               Invoice[]
+  payments               PaymentTransaction[]
+  loanDeductions         PasteurLoanDeduction[]
+  commissionRules        CommissionRule[]
+}
+
+model ClinicUser {
+  id               String                   @id @default(cuid())
+  username         String                   @unique
+  passwordHash     String
+  displayName      String
+  role             StaffRole
+  department       Department?
+  active           Boolean                  @default(true)
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  branches         ClinicUserBranch[]
+  invoices         Invoice[]
+  payments         PaymentTransaction[]
+  stockMovements   StockMovement[]
+}
+
+model ClinicUserBranch {
+  id       String     @id @default(cuid())
+  userId   String
+  branchId String
+  user     ClinicUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch   Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, branchId])
+}
+
+model ClinicPatient {
+  id                 String                     @id @default(cuid())
+  branchId           String
+  department         Department
+  fileNumber         String
+  firstName          String
+  lastName           String
+  nationalId         String
+  mobile             String
+  homePhone          String?
+  address            String?
+  occupation         String?
+  isFamilyMember     Boolean                    @default(false)
+  guardianName       String?
+  relation           String?
+  openedOn           String
+  birthDate          String?
+  referralSource     String?
+  installmentAllowed Boolean                    @default(false)
+  creditAmount       Int                        @default(0)
+  dischargeType      DischargeType              @default(pending)
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  branch             Branch                     @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  coverages          PatientInsuranceCoverage[]
+  medicalHistory     MedicalHistory?
+  dentalKardex       DentalKardex?
+  treatmentPlans     ToothTreatmentPlan[]
+  completedServices  CompletedDentalService[]
+  emergencyVisits    EmergencyEncounter[]
+  invoices           Invoice[]
+  loanDeductions     PasteurLoanDeduction[]
+  followUps          FollowUpRecord[]
+
+  @@unique([branchId, department, fileNumber])
+  @@index([nationalId])
+  @@index([branchId, department])
+}
+
+model PatientInsuranceCoverage {
+  id               String        @id @default(cuid())
+  patientId        String
+  isSupplementary  Boolean       @default(false)
+  slotIndex        Int           @default(0)
+  insurerName      String        @default("بیمه ندارد")
+  insuranceType    String?
+  policyNumber     String?
+  franchisePercent Int           @default(0)
+  ceilingAmount    Int           @default(0)
+  consumedAmount   Int           @default(0)
+  validFrom        String?
+  validUntil       String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  patient          ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId])
+}
+
+model MedicalHistory {
+  id                  String        @id @default(cuid())
+  patientId           String        @unique
+  heart               Boolean       @default(false)
+  diabetes            Boolean       @default(false)
+  pregnancy           Boolean       @default(false)
+  hospitalization     Boolean       @default(false)
+  hiv                 Boolean       @default(false)
+  hypertension        Boolean       @default(false)
+  kidney              Boolean       @default(false)
+  allergy             Boolean       @default(false)
+  hepatitis           Boolean       @default(false)
+  chemotherapy        Boolean       @default(false)
+  alcoholDrugs        Boolean       @default(false)
+  respiratory         Boolean       @default(false)
+  medications         String?
+  patientConfirmed    Boolean       @default(false)
+  confirmedNationalId String?
+  confirmedAt         String?
+  updatedAt           DateTime      @updatedAt
+
+  patient             ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+}
+
+model DentalKardex {
+  id                 String             @id @default(cuid())
+  patientId          String             @unique
+  branchId           String
+  kardexCreatedOn    String
+  isNewKardex        Boolean            @default(false)
+  newKardexReason    String?
+  paymentModel       DentalPaymentModel @default(cash)
+  corporateOrgName   String?
+  patientSettleDate1 String?
+  patientSettleDate2 String?
+  patientSettleDate3 String?
+  insurerSettleDate1 String?
+  insurerSettleDate2 String?
+  insurerSettleDate3 String?
+  notes              String?
+  updatedAt          DateTime           @updatedAt
+
+  patient            ClinicPatient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  branch             Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+}
+
+model ToothTreatmentPlan {
+  id            String        @id @default(cuid())
+  patientId     String
+  toothCode     String
+  quadrant      String
+  position      Int
+  surfaces      String[]
+  serviceId     String
+  serviceTitle  String
+  condition     String
+  estimatedCost Int           @default(0)
+  dentistName   String
+  shamsiDate    String
+  notes         String?
+  status        String        @default("planned")
+  createdAt     DateTime      @default(now())
+
+  patient       ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  service       ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@index([patientId])
+}
+
+model CompletedDentalService {
+  id                  String         @id @default(cuid())
+  patientId           String
+  branchId            String
+  shamsiDate          String
+  systemLogged        Boolean        @default(true)
+  dentistName         String
+  assistantName       String?
+  toothCode           String
+  serviceId           String
+  serviceDescription  String
+  sessionsCount       Int            @default(1)
+  tariffAmount        Int            @default(0)
+  dentistFee          Int            @default(0)
+  consumablesCost     Int            @default(0)
+  radiography         Boolean        @default(false)
+  radiographyNote     String?
+  hasLaboratory       Boolean        @default(false)
+  laboratoryNote      String?
+  insurerName         String?
+  insuranceNumber     String?
+  insuranceExpiry     String?
+  bookletPage         String?
+  prescriptionDate    String?
+  insuranceRegistered Boolean        @default(false)
+  receivedAmount      Int            @default(0)
+  debtAmount          Int            @default(0)
+  notes               String?
+  createdAt           DateTime       @default(now())
+
+  patient             ClinicPatient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  branch              Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  service             ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@index([patientId, branchId])
+}
+
+model FollowUpRecord {
+  id         String        @id @default(cuid())
+  patientId  String
+  reason     String
+  shamsiDate String
+  result     String
+  notes      String?
+  createdAt  DateTime      @default(now())
+
+  patient    ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId])
+}
+
+model EmergencyEncounter {
+  id                     String        @id @default(cuid())
+  branchId               String
+  patientId              String
+  nationalIdQueried      String
+  onlineInsuranceActive  Boolean       @default(false)
+  onlineInsurerName      String?
+  physicianName          String
+  shift                  ShiftType     @default(morning)
+  manualOverrideApplied  Boolean       @default(false)
+  dischargeType          DischargeType @default(free)
+  shamsiDate             String
+  shamsiTime             String
+  createdAt              DateTime      @default(now())
+
+  branch                 Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient                ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, shamsiDate])
+}
+
+model ServiceCatalog {
+  id                    String                   @id @default(cuid())
+  groupTitle            String
+  department            Department
+  emergencyCategory     EmergencyCategory?
+  code                  String
+  title                 String
+  linkedWarehouseItemId String?
+  active                Boolean                  @default(true)
+
+  tariffs               ServiceTariff[]
+  treatmentPlans        ToothTreatmentPlan[]
+  completedDental       CompletedDentalService[]
+  invoiceLines          InvoiceLine[]
+
+  @@unique([department, code])
+  @@index([department])
+}
+
+model ServiceTariff {
+  id          String         @id @default(cuid())
+  serviceId   String
+  insurerName String
+  amount      Int
+  title       String
+  isoCode     String?
+
+  service     ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceId, insurerName])
+}
+
+model DiscountGroup {
+  id              String    @id @default(cuid())
+  title           String    @unique
+  discountPercent Int       @default(0)
+  invoices        Invoice[]
+}
+
+model CommissionRule {
+  id            String         @id @default(cuid())
+  personnelName String
+  role          StaffRole
+  department    Department
+  branchId      String?
+  type          CommissionType @default(percent)
+  value         Int
+  active        Boolean        @default(true)
+
+  branch        Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+}
+
+model WarehouseItem {
+  id               String          @id @default(cuid())
+  branchId         String
+  warehouse        WarehouseType
+  code             String
+  name             String
+  unit             String
+  purchasePrice    Int             @default(0)
+  consumptionPrice Int             @default(0)
+  stock            Int             @default(0)
+  minStock         Int             @default(5)
+  linkedServiceId  String?
+  updatedAt        DateTime        @updatedAt
+
+  branch           Branch          @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  movements        StockMovement[]
+
+  @@unique([branchId, warehouse, code])
+  @@index([branchId, warehouse])
+}
+
+model StockMovement {
+  id              String        @id @default(cuid())
+  branchId        String
+  warehouse       WarehouseType
+  itemId          String
+  type            String
+  qty             Int
+  unitCost        Int           @default(0)
+  reference       String
+  shamsiDate      String
+  shamsiTime      String
+  createdByUserId String
+  note            String?
+  createdAt       DateTime      @default(now())
+
+  branch          Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  item            WarehouseItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  createdByUser   ClinicUser    @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, warehouse, shamsiDate])
+}
+
+model Invoice {
+  id                   String                 @id @default(cuid())
+  branchId             String
+  shift                ShiftType              @default(morning)
+  receiptSerial        String                 @unique
+  turnNumber           Int
+  patientId            String
+  department           Department
+  physicianName        String
+  discountGroupId      String
+  insurerName          String
+  supplementaryInsurer String?
+  supplementaryShare   Int                    @default(0)
+  status               VisitStatus            @default(final)
+  dischargeType        DischargeType          @default(free)
+  voidReasonTitle      String?
+  createdByUserId      String
+  consumablesTotal     Int                    @default(0)
+  shamsiDate           String
+  shamsiTime           String
+  createdAt            DateTime               @default(now())
+
+  branch               Branch                 @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient              ClinicPatient          @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  discountGroup        DiscountGroup          @relation(fields: [discountGroupId], references: [id], onDelete: Restrict)
+  createdByUser        ClinicUser             @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  lines                InvoiceLine[]
+  payments             PaymentTransaction[]
+  loanDeductions       PasteurLoanDeduction[]
+
+  @@index([branchId, department, shamsiDate])
+}
+
+model InvoiceLine {
+  id                  String         @id @default(cuid())
+  invoiceId           String
+  serviceId           String
+  qty                 Int            @default(1)
+  unitPrice           Int
+  manualPriceOverride Int?
+  discountAmount      Int            @default(0)
+  orgShare            Int            @default(0)
+  patientShare        Int            @default(0)
+
+  invoice             Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  service             ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+}
+
+model PaymentTransaction {
+  id              String        @id @default(cuid())
+  branchId        String
+  invoiceId       String
+  method          PaymentMethod
+  amount          Int
+  checkNumber     String?
+  checkDueOn      String?
+  refCode         String?
+  reason          String?
+  shamsiDate      String
+  shamsiTime      String
+  createdByUserId String
+  createdAt       DateTime      @default(now())
+
+  branch          Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  invoice         Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  createdByUser   ClinicUser    @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, shamsiDate])
+}
+
+model PasteurLoanDeduction {
+  id             String        @id @default(cuid())
+  patientId      String
+  branchId       String
+  invoiceId      String?
+  contractCode   String
+  amount         Int
+  remainingAfter Int
+  description    String
+  shamsiDate     String
+  shamsiTime     String
+  createdAt      DateTime      @default(now())
+
+  patient        ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  branch         Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  invoice        Invoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([patientId, branchId])
+}
