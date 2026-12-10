@@ -361,13 +361,13 @@ export default function ComprehensiveReportsPage() {
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-[11px] text-slate-500">جمع کارکرد ناخالص</div>
             <div className="mt-1 text-lg font-bold text-indigo-700 tabular-nums">
-              {formatRials(kpis.gross)} ریال
+              {formatRials(kpis.gross)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-[11px] text-slate-500">سهم سازمان‌های بیمه‌گر</div>
             <div className="mt-1 text-lg font-bold text-teal-700 tabular-nums">
-              {formatRials(kpis.orgShare)} ریال
+              {formatRials(kpis.orgShare)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
@@ -376,7 +376,7 @@ export default function ComprehensiveReportsPage() {
               <span>هزینه مواد مصرفی</span>
             </div>
             <div className="mt-1 text-lg font-bold text-amber-700 tabular-nums">
-              {formatRials(kpis.consumables)} ریال
+              {formatRials(kpis.consumables)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs col-span-2 lg:col-span-1">
@@ -385,7 +385,7 @@ export default function ComprehensiveReportsPage() {
               <span>پورسانت تخمینی</span>
             </div>
             <div className="mt-1 text-lg font-bold text-emerald-700 tabular-nums">
-              {formatRials(kpis.estimatedCommissions)} ریال
+              {formatRials(kpis.estimatedCommissions)} تومان
             </div>
           </div>
         </div>
@@ -411,7 +411,7 @@ export default function ComprehensiveReportsPage() {
                 </div>
                 <div className="text-end">
                   <div className="font-bold text-indigo-700 tabular-nums">
-                    {formatRials(item.gross)} ریال
+                    {formatRials(item.gross)} تومان
                   </div>
                   <div className="text-[11px] text-amber-700 tabular-nums mt-0.5">
                     مصرفی: {formatRials(item.consumables)}
@@ -483,7 +483,7 @@ export default function ComprehensiveReportsPage() {
                           </div>
                         </td>
                         <td className="py-2.5 font-bold tabular-nums">
-                          {formatRials(gross)} ریال
+                          {formatRials(gross)} تومان
                         </td>
                         <td className="py-2.5 text-amber-700 tabular-nums">
                           {formatRials(v.consumablesTotal ?? 0)}

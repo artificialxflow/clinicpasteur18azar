@@ -6,6 +6,7 @@ import {
   Activity,
   ArrowLeft,
   Building2,
+  Calculator,
   ClipboardList,
   CreditCard,
   HeartPulse,
@@ -111,8 +112,16 @@ export default function WorkspaceHubPage() {
     },
   ];
 
+  const canAccessAccounting =
+    currentUser?.role === 'superadmin' ||
+    currentUser?.role === 'manager' ||
+    currentUser?.role === 'accountant' ||
+    currentUser?.role === 'account_viewer';
+
   const isManagerOrAccountant =
-    currentUser?.role === 'manager' || currentUser?.role === 'accountant';
+    currentUser?.role === 'superadmin' ||
+    currentUser?.role === 'manager' ||
+    currentUser?.role === 'accountant';
 
   return (
     <AppShell
@@ -163,7 +172,7 @@ export default function WorkspaceHubPage() {
         <div className="bg-white border border-slate-200/80 rounded-xl p-4">
           <div className="text-xs text-slate-500">مانده اعتبار وام پاستور پلاس</div>
           <div className="text-xl font-bold text-emerald-700 tabular-nums mt-1.5">
-            {formatRials(totalBranchLoanRemaining)} <span className="text-xs font-normal">ریال</span>
+            {formatRials(totalBranchLoanRemaining)} <span className="text-xs font-normal">تومان</span>
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             کسر خودکار هنگام تسویه خدمات
@@ -282,6 +291,22 @@ export default function WorkspaceHubPage() {
               </div>
             </div>
           </Link>
+
+          {canAccessAccounting && (
+            <Link
+              href="/accounting"
+              prefetch
+              className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/30 hover:border-indigo-400 hover:bg-indigo-50/60 transition-colors flex items-center gap-3"
+            >
+              <Calculator className="w-5 h-5 text-indigo-700 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-indigo-950">حسابداری جامع کلینیک</div>
+                <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                  ورودی، مخارج، شرکا، مطالبات و بستن حساب
+                </div>
+              </div>
+            </Link>
+          )}
 
           {isManagerOrAccountant ? (
             <>

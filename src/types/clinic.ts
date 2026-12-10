@@ -1,7 +1,10 @@
 export type StaffRole =
-  | 'reception'
+  | 'superadmin'
   | 'manager'
+  | 'reception'
   | 'accountant'
+  | 'account_viewer'
+  | 'insurance_officer'
   | 'dentist'
   | 'specialist_dentist'
   | 'physician'
@@ -29,6 +32,8 @@ export type PaymentMethod =
 export type EmergencyCategory = 'gp_visit' | 'nursing' | 'equipment_drug';
 
 export type WarehouseType = 'dental' | 'emergency';
+
+export type LabStage = 'molded' | 'sent_to_lab' | 'returned_to_clinic' | 'delivered';
 
 export type PatientRelation =
   | 'همسر'
@@ -115,6 +120,8 @@ export interface MedicalHistory {
 export interface SupplementaryInsuranceSlot {
   insurerName: string;
   ceilingAmount: number;
+  consumedAmount?: number;
+  franchisePercent?: number;
   validUntil: string;
 }
 
@@ -209,19 +216,30 @@ export interface CompletedDentalService {
   patientId: string;
   branchId: string;
   date: string;
+  shift?: ShiftType;
   systemLogged: boolean;
   dentistName: string;
   assistantName: string;
   toothCode: string;
+  toothSurfaces?: ToothSurface[];
   serviceId: string;
   serviceDescription: string;
   sessionsCount: number;
   tariffAmount: number;
   dentistFee: number;
   consumablesCost: number;
+  selectedWarehouseItemId?: string;
+  selectedWarehouseItemName?: string;
   radiography: boolean;
+  radiographyFee?: number;
   radiographyNote?: string;
   hasLaboratory: boolean;
+  labStage?: LabStage;
+  labName?: string;
+  labSentDate?: string;
+  labReturnedDate?: string;
+  labDeliveredDate?: string;
+  labCost?: number;
   laboratoryNote?: string;
   insurerName: string;
   insuranceNumber: string;
@@ -229,6 +247,9 @@ export interface CompletedDentalService {
   bookletPage: string;
   prescriptionDate: string;
   insuranceRegistered: boolean;
+  sentToInsurance?: boolean;
+  sentToInsuranceAt?: string;
+  sentToInsuranceBy?: string;
   receivedAmount: number;
   debtAmount: number;
   notes: string;
@@ -365,6 +386,10 @@ export interface Visit {
   shamsiLabel: string;
   lines: VisitLine[];
   consumablesTotal?: number;
+  dentistDiscountPercent?: number;
+  clinicDiscountPercent?: number;
+  dentistDiscountAmount?: number;
+  clinicDiscountAmount?: number;
   printedTotalOverride?: number;
 }
 
@@ -381,6 +406,7 @@ export interface CommissionRule {
   branchId: string | 'all';
   type: 'percent' | 'fixed';
   value: number;
+  serviceId?: string;
   active: boolean;
 }
 
@@ -444,4 +470,144 @@ export interface ToastMessage {
   type: 'success' | 'warning' | 'error' | 'info';
   title: string;
   message?: string;
+}
+
+// ============================================================
+// Clinic Accounting Module Types (6-Tab Comprehensive Module)
+// ============================================================
+
+export type AccountingIncomeSource =
+  | 'pasteur_plus'
+  | 'emergency'
+  | 'dental'
+  | 'beauty'
+  | 'insurance'
+  | 'equipment_rent'
+  | 'partner_deposit'
+  | 'other';
+
+export type AccountingPayMethod =
+  | 'cash'
+  | 'pos'
+  | 'transfer'
+  | 'online'
+  | 'insurance'
+  | 'check';
+
+export type AccountingAccount =
+  | 'cash_box'
+  | 'shahr'
+  | 'shahr_joint'
+  | 'refah'
+  | 'refah_joint'
+  | 'melli_joint'
+  | 'check_box'
+  | 'sepah';
+
+export type ExpenseUnit = 'emergency' | 'dental' | 'beauty' | 'admin';
+
+export type ExpensePaymentStatus = 'paid' | 'unpaid' | 'partial';
+
+export interface AccountingTransaction {
+  id: string;
+  branchId: string;
+  kind: 'income' | 'expense';
+  shamsiDate: string;
+  shamsiTime: string;
+  amount: number; // Toman
+  // Income fields
+  incomeSource?: AccountingIncomeSource;
+  insurerName?: string;
+  isOpeningBalance?: boolean;
+  // Expense fields
+  expenseCategory?: string;
+  unit?: ExpenseUnit;
+  vendorName?: string;
+  invoiceNumber?: string;
+  receiptImageLabel?: string;
+  paymentStatus?: ExpensePaymentStatus;
+  paidAmount?: number;
+  // Shared fields
+  paymentMethod: AccountingPayMethod;
+  account: AccountingAccount;
+  receiptCode: string;
+  partnerId?: string;
+  description: string;
+  createdByUserId: string;
+  createdByName: string;
+  // Delete request workflow (accountant requests -> superadmin approves)
+  deleteRequestedBy?: string;
+  deleteRequestReason?: string;
+  deleteRequestedAt?: string;
+}
+
+export interface Partner {
+  id: string;
+  name: string;
+  active: boolean;
+}
+
+export interface PartnerShareHistory {
+  id: string;
+  partnerId: string;
+  percent: number;
+  effectiveFrom: string; // e.g., '1402/01/01', '1404/01/01'
+}
+
+export interface PartnerPayout {
+  id: string;
+  partnerId: string;
+  fiscalYear: string; // '1402', '1403', '1404', '1405'
+  amount: number;
+  shamsiDate: string;
+  paymentMethod: AccountingPayMethod;
+  account: AccountingAccount;
+  note?: string;
+}
+
+export type InsuranceClaimStatus =
+  | 'ready'
+  | 'submitted'
+  | 'under_review'
+  | 'approved'
+  | 'partial_paid'
+  | 'settled'
+  | 'rejected';
+
+export interface InsuranceClaimRecord {
+  id: string;
+  branchId: string;
+  insurerName: string;
+  invoiceNumber: string;
+  billMonth: string; // '01'..'12'
+  billYear: string; // '1405'
+  submittedDate: string;
+  submittedAmount: number;
+  approvedAmount: number;
+  rejectedAmount: number;
+  receivedDate?: string;
+  receivedAmount: number;
+  status: InsuranceClaimStatus;
+  notes?: string;
+}
+
+export interface ClosedAccountingPeriod {
+  id: string;
+  branchId: string;
+  yearMonth: string; // '1405/08'
+  closedBy: string;
+  closedAt: string;
+  note?: string;
+}
+
+export interface AccountingAuditLog {
+  id: string;
+  shamsiDate: string;
+  shamsiTime: string;
+  actorName: string;
+  actorRole: StaffRole;
+  action: string;
+  targetType: string;
+  targetLabel: string;
+  details: string;
 }

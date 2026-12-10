@@ -195,3 +195,87 @@ export function validateCoverageSubmission(
   }
   return { allowed: true };
 }
+
+export interface SupplementaryCalculationResult {
+  insurerName: string;
+  franchisePercent: number;
+  remainingCeiling: number;
+  coveredBySupplementary: number;
+  patientPayableAfterSupplementary: number;
+  isExpired: boolean;
+  isCeilingExhausted: boolean;
+  errorMessage?: string;
+}
+
+export function calculateSupplementaryShare(
+  amountAfterBase: number,
+  slot?: {
+    insurerName: string;
+    ceilingAmount: number;
+    consumedAmount?: number;
+    franchisePercent?: number;
+    validUntil: string;
+  },
+  referenceDate: string = CURRENT_SHAMSI_DATE
+): SupplementaryCalculationResult {
+  const safeAmount = Math.max(0, Math.round(amountAfterBase));
+  if (!slot || !slot.insurerName || slot.insurerName === 'ندارد') {
+    return {
+      insurerName: 'ندارد',
+      franchisePercent: 100,
+      remainingCeiling: 0,
+      coveredBySupplementary: 0,
+      patientPayableAfterSupplementary: safeAmount,
+      isExpired: false,
+      isCeilingExhausted: false,
+    };
+  }
+
+  const isExpired = isCoverageExpired(slot.validUntil, referenceDate);
+  const ceiling = Math.max(0, Math.round(slot.ceilingAmount || 0));
+  const consumed = Math.max(0, Math.round(slot.consumedAmount || 0));
+  const remainingCeiling = Math.max(0, ceiling - consumed);
+  const franchisePercent = Math.max(0, Math.min(100, slot.franchisePercent ?? 20));
+  const isCeilingExhausted = ceiling > 0 && remainingCeiling <= 0;
+
+  if (isExpired) {
+    return {
+      insurerName: slot.insurerName,
+      franchisePercent,
+      remainingCeiling,
+      coveredBySupplementary: 0,
+      patientPayableAfterSupplementary: safeAmount,
+      isExpired: true,
+      isCeilingExhausted,
+      errorMessage: `تاریخ اعتبار بیمه تکمیلی «${slot.insurerName}» (${slot.validUntil}) منقضی شده است.`,
+    };
+  }
+
+  if (isCeilingExhausted) {
+    return {
+      insurerName: slot.insurerName,
+      franchisePercent,
+      remainingCeiling: 0,
+      coveredBySupplementary: 0,
+      patientPayableAfterSupplementary: safeAmount,
+      isExpired: false,
+      isCeilingExhausted: true,
+      errorMessage: `سقف تعهد بیمه تکمیلی «${slot.insurerName}» تکمیل شده است و تسویه از این بیمه مجاز نیست.`,
+    };
+  }
+
+  const theoreticalCovered = Math.round(safeAmount * ((100 - franchisePercent) / 100));
+  const coveredBySupplementary =
+    ceiling > 0 ? Math.min(theoreticalCovered, remainingCeiling) : theoreticalCovered;
+
+  return {
+    insurerName: slot.insurerName,
+    franchisePercent,
+    remainingCeiling,
+    coveredBySupplementary,
+    patientPayableAfterSupplementary: Math.max(0, safeAmount - coveredBySupplementary),
+    isExpired: false,
+    isCeilingExhausted: false,
+  };
+}
+

@@ -141,7 +141,7 @@ export default function CopiesReportPage() {
                         </div>
                       </td>
                       <td className="py-2.5 font-bold tabular-nums">
-                        {formatRials(patShare)} ریال
+                        {formatRials(patShare)} تومان
                       </td>
                       <td className="py-2.5">
                         {v.status === 'void' ? (

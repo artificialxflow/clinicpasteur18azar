@@ -186,7 +186,7 @@ export default function TariffsPage() {
                   <th className="py-2.5 text-start font-medium">کد خدمت</th>
                   <th className="py-2.5 text-start font-medium">عنوان خدمت و بخش</th>
                   <th className="py-2.5 text-start font-medium">طرف قرارداد / بیمه</th>
-                  <th className="py-2.5 text-start font-medium">مبلغ تعرفه (ریال)</th>
+                  <th className="py-2.5 text-start font-medium">مبلغ تعرفه (تومان)</th>
                   <th className="py-2.5 text-end font-medium">عملیات</th>
                 </tr>
               </thead>
@@ -217,7 +217,7 @@ export default function TariffsPage() {
                         </span>
                       </td>
                       <td className="py-2.5 font-bold text-slate-900 tabular-nums">
-                        {formatRials(t.amount)} ریال
+                        {formatRials(t.amount)} تومان
                       </td>
                       <td className="py-2.5 text-end">
                         <div className="inline-flex items-center gap-1">
@@ -304,7 +304,7 @@ export default function TariffsPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-slate-600 mb-1">مبلغ تعرفه (ریال) *</label>
+                <label className="block text-slate-600 mb-1">مبلغ تعرفه (تومان) *</label>
                 <input
                   required
                   value={tAmount}
@@ -417,7 +417,7 @@ export default function TariffsPage() {
                 />
               </div>
               <div>
-                <label className="block text-slate-600 mb-1">تعرفه آزاد (ریال) *</label>
+                <label className="block text-slate-600 mb-1">تعرفه آزاد (تومان) *</label>
                 <input
                   required
                   value={sFreePrice}
@@ -426,7 +426,7 @@ export default function TariffsPage() {
                 />
               </div>
               <div>
-                <label className="block text-slate-600 mb-1">تعرفه بیمه‌ای (ریال)</label>
+                <label className="block text-slate-600 mb-1">تعرفه بیمه‌ای (تومان)</label>
                 <input
                   value={sInsuredPrice}
                   onChange={(e) => setSInsuredPrice(e.target.value)}

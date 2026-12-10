@@ -17,6 +17,7 @@ import {
   ClipboardList,
   CreditCard,
   FileSpreadsheet,
+  FlaskConical,
   HeartPulse,
   LayoutGrid,
   LogOut,
@@ -28,6 +29,7 @@ import {
   Sparkles,
   Stethoscope,
   Tags,
+  TrendingUp,
   Type,
   User,
   UserPlus,
@@ -38,9 +40,11 @@ import {
 import { BrandLogo } from '@/components/BrandLogo';
 import { useClinic } from '@/src/context/ClinicContext';
 import {
+  CLINIC_DISPLAY_NAME,
   CURRENT_SHAMSI_DATE,
   DEPARTMENT_LABELS,
   ROLE_LABELS,
+  getDefaultRouteForRole,
   toPersianDigits,
 } from '@/src/lib/format';
 import type { Department, StaffRole } from '@/src/types/clinic';
@@ -61,15 +65,21 @@ interface NavGroup {
 }
 
 const ALL_CLINICAL_ROLES: StaffRole[] = [
+  'superadmin',
   'manager',
   'reception',
   'accountant',
+  'account_viewer',
+  'insurance_officer',
   'dentist',
   'specialist_dentist',
   'physician',
   'specialist_physician',
   'nurse',
 ];
+
+const MANAGER_ROLES: StaffRole[] = ['superadmin', 'manager'];
+const FINANCE_ROLES: StaffRole[] = ['superadmin', 'manager', 'accountant', 'account_viewer'];
 
 const NAV_GROUPS: NavGroup[] = [
   {
@@ -79,31 +89,52 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/workspace', label: 'انتخاب بخش‌ها', icon: LayoutGrid, roles: ALL_CLINICAL_ROLES },
       {
+        href: '/provider-dashboard',
+        label: 'داشبورد کارکرد پزشک/دندانپزشک',
+        icon: TrendingUp,
+        roles: [
+          'superadmin',
+          'manager',
+          'accountant',
+          'dentist',
+          'specialist_dentist',
+          'physician',
+          'specialist_physician',
+        ],
+      },
+      {
         href: '/dental',
         label: 'دندانپزشکی و کاردکس',
         icon: HeartPulse,
-        roles: ['manager', 'reception', 'dentist', 'specialist_dentist'],
+        roles: ['superadmin', 'manager', 'reception', 'dentist', 'specialist_dentist', 'insurance_officer'],
+        department: 'dental',
+      },
+      {
+        href: '/dental/lab',
+        label: 'لابراتوار دندانپزشکی (۳مرحله‌ای)',
+        icon: FlaskConical,
+        roles: ['superadmin', 'manager', 'reception', 'dentist', 'specialist_dentist'],
         department: 'dental',
       },
       {
         href: '/emergency',
         label: 'بخش اورژانس',
         icon: Activity,
-        roles: ['manager', 'reception', 'physician', 'nurse'],
+        roles: ['superadmin', 'manager', 'reception', 'physician', 'nurse'],
         department: 'emergency',
       },
       {
         href: '/laser',
         label: 'لیزر و زیبایی',
         icon: Sparkles,
-        roles: ['manager', 'reception', 'specialist_physician', 'nurse'],
+        roles: ['superadmin', 'manager', 'reception', 'specialist_physician', 'nurse'],
         department: 'laser',
       },
       {
         href: '/specialists',
         label: 'کلینیک متخصصین',
         icon: Stethoscope,
-        roles: ['manager', 'reception', 'specialist_physician'],
+        roles: ['superadmin', 'manager', 'reception', 'specialist_physician'],
         department: 'specialists',
       },
     ],
@@ -123,38 +154,44 @@ const NAV_GROUPS: NavGroup[] = [
         href: '/patients/new',
         label: 'تشکیل پرونده جدید',
         icon: UserPlus,
-        roles: ['manager', 'reception', 'dentist', 'physician'],
+        roles: ['superadmin', 'manager', 'reception', 'dentist', 'physician'],
       },
       {
         href: '/invoices/v-337024',
         label: 'قبض و چاپ حرارتی',
         icon: ReceiptText,
-        roles: ['manager', 'reception', 'accountant'],
+        roles: ['superadmin', 'manager', 'reception', 'accountant', 'insurance_officer'],
       },
     ],
   },
   {
     id: 'finance',
-    label: 'مالی و صندوق',
+    label: 'حسابداری جامع و صندوق',
     icon: Wallet,
     items: [
+      {
+        href: '/accounting',
+        label: 'حسابداری جامع کلینیک (۶ بخش)',
+        icon: BarChart3,
+        roles: FINANCE_ROLES,
+      },
       {
         href: '/treasury',
         label: 'گردش صندوق شیفت',
         icon: Wallet,
-        roles: ['manager', 'accountant'],
+        roles: ['superadmin', 'manager', 'accountant'],
       },
       {
         href: '/reports/income',
         label: 'درآمد بیمه‌های طرف قرارداد',
         icon: BarChart3,
-        roles: ['manager', 'accountant'],
+        roles: ['superadmin', 'manager', 'accountant', 'account_viewer', 'insurance_officer'],
       },
       {
         href: '/reports/copies',
         label: 'لیست نسخ و ابطال',
         icon: FileSpreadsheet,
-        roles: ['manager', 'accountant'],
+        roles: ['superadmin', 'manager', 'accountant', 'insurance_officer'],
       },
     ],
   },
@@ -167,7 +204,7 @@ const NAV_GROUPS: NavGroup[] = [
         href: '/inventory',
         label: 'انبار دندانپزشکی و اورژانس',
         icon: Package,
-        roles: ['manager', 'reception', 'accountant', 'nurse', 'dentist'],
+        roles: ['superadmin', 'manager', 'reception', 'accountant', 'nurse', 'dentist'],
       },
     ],
   },
@@ -180,43 +217,43 @@ const NAV_GROUPS: NavGroup[] = [
         href: '/reports/comprehensive',
         label: 'گزارش‌گیری جامع شعب',
         icon: ClipboardList,
-        roles: ['manager', 'accountant'],
+        roles: FINANCE_ROLES,
       },
       {
         href: '/management/branches',
         label: 'مدیریت شعب کلینیک',
         icon: Building2,
-        roles: ['manager'],
+        roles: MANAGER_ROLES,
       },
       {
         href: '/settings/users',
         label: 'کاربران و دسترسی شعبه',
         icon: ShieldCheck,
-        roles: ['manager'],
+        roles: MANAGER_ROLES,
       },
       {
         href: '/tariffs',
         label: 'خدمات و تعرفه‌ها',
         icon: Tags,
-        roles: ['manager', 'reception', 'accountant'],
+        roles: ['superadmin', 'manager', 'reception', 'accountant', 'insurance_officer'],
       },
       {
         href: '/tariffs/discounts',
         label: 'بیمه‌ها و گروه‌های تخفیف',
         icon: Percent,
-        roles: ['manager'],
+        roles: ['superadmin', 'manager', 'insurance_officer'],
       },
       {
         href: '/management/commissions',
         label: 'پورسانت پزشکان و پرسنل',
         icon: CreditCard,
-        roles: ['manager', 'accountant'],
+        roles: ['superadmin', 'manager', 'accountant', 'account_viewer'],
       },
       {
         href: '/settings/void-reasons',
         label: 'علت‌های ابطال قبض',
         icon: Ban,
-        roles: ['manager'],
+        roles: MANAGER_ROLES,
       },
     ],
   },
@@ -224,10 +261,13 @@ const NAV_GROUPS: NavGroup[] = [
 
 const ROUTE_TITLES: Record<string, string> = {
   '/workspace': 'انتخاب بخش‌های کلینیک',
+  '/provider-dashboard': 'داشبورد کارکرد پزشک و دندانپزشک',
   '/dental': 'بخش دندانپزشکی و کاردکس دیجیتال',
+  '/dental/lab': 'پیگیری ۳مرحله‌ای لابراتوار دندانپزشکی',
   '/emergency': 'بخش اورژانس و استعلام آنلاین',
   '/laser': 'بخش لیزر و زیبایی',
   '/specialists': 'کلینیک متخصصین',
+  '/accounting': 'حسابداری جامع کلینیک',
   '/desk': 'میز پذیرش سریع',
   '/patients': 'فهرست پرونده‌های بیماران',
   '/patients/new': 'تشکیل پرونده جدید',
@@ -431,7 +471,7 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
 
   const pageTitle = pathname.startsWith('/invoices/')
     ? 'قبض و چاپ حرارتی'
-    : ROUTE_TITLES[pathname] ?? 'پاستور پلاس';
+    : ROUTE_TITLES[pathname] ?? CLINIC_DISPLAY_NAME;
 
   const handleToggleGroup = (groupId: string) => {
     setOpenGroupId((prev) => (prev === groupId ? '' : groupId));
@@ -447,9 +487,7 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
   const handleQuickRoleSwitch = (role: StaffRole) => {
     switchRole(role);
     setOpenPopover(null);
-    if (role === 'accountant' && (pathname === '/dental' || pathname === '/emergency')) {
-      router.push('/treasury');
-    }
+    router.push(getDefaultRouteForRole(role));
   };
 
   const visibleGroups = NAV_GROUPS.map((group) => ({
@@ -657,7 +695,7 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
                   prefetch
                   className="font-bold text-slate-900 hover:text-indigo-600 transition-colors whitespace-nowrap hidden sm:inline"
                 >
-                  پاستور پلاس
+                  {CLINIC_DISPLAY_NAME}
                 </Link>
                 <span aria-hidden="true" className="hidden sm:inline">
                   /
@@ -939,7 +977,15 @@ export function PersistentAppFrame({ children }: { children: React.ReactNode }) 
                         تغییر سریع نقش (تست دمو)
                       </div>
                       {(
-                        ['manager', 'reception', 'dentist', 'physician', 'accountant'] as StaffRole[]
+                        [
+                          'superadmin',
+                          'reception',
+                          'dentist',
+                          'physician',
+                          'accountant',
+                          'account_viewer',
+                          'insurance_officer',
+                        ] as StaffRole[]
                       ).map((r) => (
                         <button
                           key={r}

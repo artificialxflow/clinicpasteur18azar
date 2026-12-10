@@ -17,11 +17,14 @@ import { BrandLogo } from '@/components/BrandLogo';
 import { useClinic } from '@/src/context/ClinicContext';
 import { recalculateAllLines } from '@/src/lib/billing';
 import {
+  CLINIC_DISPLAY_NAME,
+  CLINIC_DOMAIN,
   DEPARTMENT_LABELS,
   DISCHARGE_LABELS,
   PAYMENT_METHOD_LABELS,
   SHIFT_LABELS,
   formatRials,
+  isManagerRole,
   toPersianDigits,
 } from '@/src/lib/format';
 
@@ -85,7 +88,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  const isManager = currentUser?.role === 'manager';
+  const isManager = isManagerRole(currentUser?.role);
   const gross = visit.lines.reduce((s, l) => s + l.unitPrice * l.qty, 0);
   const orgShare = visit.lines.reduce((s, l) => s + l.orgShare, 0);
   const discount = visit.lines.reduce((s, l) => s + l.discountAmount, 0);
@@ -299,7 +302,7 @@ export default function InvoiceDetailPage() {
                         </div>
                       </div>
                       <span className="font-bold text-emerald-700 tabular-nums">
-                        {formatRials(p.amount)} ریال
+                        {formatRials(p.amount)} تومان
                       </span>
                     </div>
                   ))}
@@ -313,8 +316,8 @@ export default function InvoiceDetailPage() {
         <div className="lg:col-span-5 flex justify-center">
           <div className="thermal-receipt w-[310px] bg-white border border-slate-300 rounded-xl p-4 shadow-md text-[11px] text-slate-900 space-y-3">
             <div className="flex flex-col items-center text-center border-b border-dashed border-slate-300 pb-3">
-              <BrandLogo size="sm" showSubtitle={false} />
-              <div className="font-bold text-xs mt-1.5">درمانگاه شبانه‌روزی پاستور پلاس</div>
+              <BrandLogo compact size="sm" />
+              <div className="font-bold text-xs mt-1.5">{CLINIC_DISPLAY_NAME}</div>
               <div className="text-[10px] text-slate-500 mt-0.5">
                 {branch?.name} · {branch?.phone ? toPersianDigits(branch.phone) : ''}
               </div>
@@ -364,23 +367,23 @@ export default function InvoiceDetailPage() {
             <div className="space-y-1 text-[10px] border-b border-dashed border-slate-300 pb-2.5">
               <div className="flex justify-between">
                 <span>جمع کل خدمات:</span>
-                <span className="tabular-nums">{formatRials(gross)} ریال</span>
+                <span className="tabular-nums">{formatRials(gross)} تومان</span>
               </div>
               {orgShare > 0 && (
                 <div className="flex justify-between">
                   <span>سهم بیمه:</span>
-                  <span className="tabular-nums">-{formatRials(orgShare)} ریال</span>
+                  <span className="tabular-nums">-{formatRials(orgShare)} تومان</span>
                 </div>
               )}
               {discount > 0 && (
                 <div className="flex justify-between">
                   <span>تخفیف:</span>
-                  <span className="tabular-nums">-{formatRials(discount)} ریال</span>
+                  <span className="tabular-nums">-{formatRials(discount)} تومان</span>
                 </div>
               )}
               <div className="flex justify-between font-bold text-xs pt-1">
                 <span>قابل پرداخت بیمار:</span>
-                <span className="tabular-nums">{formatRials(patientShare)} ریال</span>
+                <span className="tabular-nums">{formatRials(patientShare)} تومان</span>
               </div>
             </div>
 
@@ -388,13 +391,13 @@ export default function InvoiceDetailPage() {
               {visitPayments.map((p) => (
                 <div key={p.id} className="flex justify-between">
                   <span>{PAYMENT_METHOD_LABELS[p.method]}</span>
-                  <span className="tabular-nums font-medium">{formatRials(p.amount)} ریال</span>
+                  <span className="tabular-nums font-medium">{formatRials(p.amount)} تومان</span>
                 </div>
               ))}
             </div>
 
             <div className="text-center text-[10px] text-slate-500 pt-2 border-t border-dashed border-slate-300">
-              وضعیت: {DISCHARGE_LABELS[visit.dischargeType]} · با آرزوی سلامتی — desk.pasteur.plus
+              وضعیت: {DISCHARGE_LABELS[visit.dischargeType]} · با آرزوی سلامتی — {CLINIC_DOMAIN}
             </div>
           </div>
         </div>

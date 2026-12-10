@@ -8,23 +8,31 @@ import {
   ArrowLeft,
   Building2,
   ClipboardList,
+  Eye,
   HeartPulse,
   KeyRound,
+  Send,
   ShieldCheck,
   User,
   Wallet,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { useClinic } from '@/src/context/ClinicContext';
-import { CURRENT_SHAMSI_DATE, toPersianDigits } from '@/src/lib/format';
+import {
+  CLINIC_DISPLAY_NAME,
+  CLINIC_DOMAIN,
+  CURRENT_SHAMSI_DATE,
+  getDefaultRouteForRole,
+  toPersianDigits,
+} from '@/src/lib/format';
 
 const QUICK_DEMO_ACCOUNTS = [
   {
     userId: 'u-manager',
-    title: 'پذیرش و مدیریت کامل',
+    title: 'مدیر کل (سوپرادمین)',
     person: 'دکتر سجاد رضاییان',
     username: 'admin',
-    summary: 'دسترسی کامل به تمامی بخش‌ها، کاردکس دندان، انبار مجزا، مدیریت شعب و گزارش‌گیری جامع.',
+    summary: 'دسترسی کامل به تمام بخش‌ها، حسابداری ۶تب، تایید درخواست‌های حذف، بستن دوره و مدیریت شعب.',
     icon: ShieldCheck,
     target: '/workspace',
   },
@@ -39,30 +47,48 @@ const QUICK_DEMO_ACCOUNTS = [
   },
   {
     userId: 'u-dentist',
-    title: 'دندانپزشک',
+    title: 'دندانپزشک (داشبورد کارکرد)',
     person: 'دکتر نگار شریفی',
     username: 'dr.sharifi',
-    summary: 'ثبت طرح درمان روی چارت دندان (Odontogram)، سوابق پزشکی و کاردکس درمان‌های انجام‌شده.',
+    summary: 'ورود مستقیم به داشبورد اختصاصی دندانپزشک (کارکرد، نقدی/بیمه، کسورات مواد، لابراتوار و تخفیف).',
     icon: HeartPulse,
-    target: '/dental',
+    target: '/provider-dashboard',
   },
   {
     userId: 'u-physician',
-    title: 'پزشک اورژانس',
+    title: 'پزشک اورژانس (داشبورد کارکرد)',
     person: 'دکتر مهدی تقی‌زاده',
     username: 'dr.taghizadeh',
-    summary: 'پذیرش اورژانس، ویزیت پزشک عمومی، خدمات پرستاری و تجهیزات متصل به انبار اورژانس.',
+    summary: 'ورود مستقیم به داشبورد اختصاصی پزشک اورژانس (تعداد ویزیت/سرم × نرخ مصوب و پورسانت خالص).',
     icon: Activity,
-    target: '/emergency',
+    target: '/provider-dashboard',
   },
   {
     userId: 'u-accountant',
-    title: 'حسابداری و صندوق',
+    title: 'حسابدار کلینیک',
     person: 'مریم حسینی',
     username: 'finance',
-    summary: 'گردش صندوق شیفت، گزارش بیمه‌ها، پورسانت پزشکان، لیست نسخ و گزارش‌گیری جامع شعب.',
+    summary: 'ورود مستقیم به حسابداری جامع کلینیک (ثبت ورودی/مخارج، ایمپورت اکسل بانک، شرکا و ارسال درخواست حذف).',
     icon: Wallet,
-    target: '/treasury',
+    target: '/accounting',
+  },
+  {
+    userId: 'u-viewer',
+    title: 'حسابدار فقط‌خواندنی (شریک)',
+    person: 'مهندس آرش مرادی',
+    username: 'viewer',
+    summary: 'مشاهده کامل داشبورد حسابداری، سهم شرکا، مطالبات بیمه و گزارش‌ها بدون امکان تغییر یا حذف.',
+    icon: Eye,
+    target: '/accounting',
+  },
+  {
+    userId: 'u-insurance',
+    title: 'مسئول بیمه (کاردکس دندان)',
+    person: 'فاطمه کریمی',
+    username: 'bimeh',
+    summary: 'بررسی کاردکس درمان‌های انجام‌شده، علامت‌گذاری ردیف‌های «ارسال به بیمه» و ایمپورت تعرفه بیمه‌ها.',
+    icon: Send,
+    target: '/dental',
   },
 ];
 
@@ -71,7 +97,9 @@ export default function MultiBranchLoginPage() {
   const { branches, activeBranchId, loginWithCredentials, loginAs } = useClinic();
 
   const activeBranches = branches.filter((b) => b.active);
-  const [selectedBranchId, setSelectedBranchId] = useState(activeBranchId || activeBranches[0]?.id || 'br-1');
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    activeBranchId || activeBranches[0]?.id || 'br-1'
+  );
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('123');
   const [error, setError] = useState<string | null>(null);
@@ -80,11 +108,11 @@ export default function MultiBranchLoginPage() {
     e.preventDefault();
     setError(null);
     const res = loginWithCredentials(username, password, selectedBranchId);
-    if (!res.ok) {
+    if (!res.ok || !res.user) {
       setError(res.error ?? 'خطا در ورود به سامانه.');
       return;
     }
-    router.push('/workspace');
+    router.push(getDefaultRouteForRole(res.user.role));
   };
 
   const handleQuickLogin = (userId: string, target: string) => {
@@ -100,27 +128,27 @@ export default function MultiBranchLoginPage() {
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
           <BrandLogo size="md" showSubtitle />
           <div className="text-xs text-slate-500 flex items-center gap-2 whitespace-nowrap">
-            <span>desk.pasteur.plus</span>
+            <span dir="ltr">{CLINIC_DOMAIN}</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">{toPersianDigits(CURRENT_SHAMSI_DATE)}</span>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-8 lg:py-12">
+      <main className="flex-1 flex items-center justify-center px-4 py-8 lg:py-10">
         <div className="animate-page-enter w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Login Form Card (5 cols) */}
           <section className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-between">
             <div className="space-y-6">
               <div className="space-y-2">
                 <p className="text-xs font-medium text-teal-700">
-                  درمانگاه شبانه‌روزی پاستور · سامانه یکپارچه کلینیک
+                  {CLINIC_DISPLAY_NAME} · سامانه پذیرش، کلینیک و حسابداری
                 </p>
                 <h1 className="text-2xl font-bold text-slate-900 leading-snug">
-                  ورود به پنل پذیرش و مدیریت پاستور پلاس
+                  ورود به سامانه پذیرش پاستور
                 </h1>
                 <p className="text-xs text-slate-500 leading-6">
-                  لطفاً شعبه کاری، نام کاربری و رمز عبور خود را وارد کنید. شماره پرونده‌ها، پذیرش‌ها، انبار و گزارش‌های مالی به شعبه انتخاب‌شده متصل خواهند شد.
+                  لطفاً شعبه کاری، نام کاربری و رمز عبور خود را وارد کنید. دندانپزشکان، پزشکان اورژانس، حسابداران و مسئول بیمه به‌صورت مستقیم وارد داشبورد اختصاصی نقش خود می‌شوند.
                 </p>
               </div>
 
@@ -204,15 +232,20 @@ export default function MultiBranchLoginPage() {
                   type="submit"
                   className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
                 >
-                  <span>ورود به سامانه و انتخاب بخش</span>
+                  <span>ورود به سامانه</span>
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               </form>
             </div>
 
             <div className="mt-6 pt-4 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between gap-2">
-              <span>رمز پیش‌فرض دمو برای همه کاربران: <strong dir="ltr" className="text-slate-800">123</strong></span>
-              <span className="text-teal-700 font-medium">اتصال یکپارچه پاستور پلاس</span>
+              <span>
+                رمز پیش‌فرض دمو برای همه کاربران:{' '}
+                <strong dir="ltr" className="text-slate-800">
+                  123
+                </strong>
+              </span>
+              <span className="text-teal-700 font-medium">متصل به وام پاستور پلاس</span>
             </div>
           </section>
 
@@ -220,14 +253,14 @@ export default function MultiBranchLoginPage() {
           <section className="lg:col-span-7 bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-between space-y-5">
             <div className="space-y-1.5">
               <h2 className="text-base font-bold text-slate-900">
-                ورود سریع دمو بر اساس نقش پرسنلی
+                ورود سریع دمو بر اساس نقش پرسنلی ({toPersianDigits(QUICK_DEMO_ACCOUNTS.length)} نقش)
               </h2>
               <p className="text-xs text-slate-500 leading-6">
-                برای ارزیابی سریع تمامی ماژول‌ها در شعبه انتخاب‌شده، روی هر نقش کلیک کنید. بخش مدیریت به‌صورت یکپارچه درون منوی پذیرش (بر اساس سطح دسترسی) فعال می‌شود.
+                برای ارزیابی سریع تمامی ماژول‌ها در شعبه انتخاب‌شده، روی هر نقش کلیک کنید تا مستقیم به صفحه اختصاصی همان نقش هدایت شوید.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {QUICK_DEMO_ACCOUNTS.map((acc) => {
                 const Icon = acc.icon;
                 return (
@@ -235,11 +268,11 @@ export default function MultiBranchLoginPage() {
                     key={acc.userId}
                     type="button"
                     onClick={() => handleQuickLogin(acc.userId, acc.target)}
-                    className="group text-start p-4 rounded-xl border border-slate-200/90 hover:border-indigo-400 hover:bg-indigo-50/35 transition-all flex flex-col justify-between gap-3 cursor-pointer"
+                    className="group text-start p-3.5 rounded-xl border border-slate-200/90 hover:border-indigo-400 hover:bg-indigo-50/35 transition-all flex flex-col justify-between gap-2.5 cursor-pointer"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-colors flex items-center justify-center shrink-0">
                           <Icon className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
@@ -253,26 +286,21 @@ export default function MultiBranchLoginPage() {
                       </div>
                       <ArrowLeft className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 shrink-0 mt-1 transition-transform group-hover:-translate-x-0.5" />
                     </div>
-                    <p className="text-[11px] text-slate-600 leading-5">
-                      {acc.summary}
-                    </p>
+                    <p className="text-[11px] text-slate-600 leading-5">{acc.summary}</p>
                   </button>
                 );
               })}
             </div>
 
-            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="text-slate-600 leading-6">
-                <strong className="text-slate-900">پوشش کامل جریان‌های کلینیک:</strong>{' '}
-                دندانپزشکی (کاردکس و چارت دندان ۵سطحی + وام پاستور پلاس)، اورژانس (استعلام کد ملی + ایمپورت اکسل + انبار مجزا)، لیزر و متخصصین، و گزارش‌گیری شعب.
-              </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 text-xs text-slate-600 leading-6">
+              <strong className="text-slate-900">شیفت‌های استاندارد:</strong> صبح (۰۸ تا ۱۴) · عصر (۱۴ تا ۲۰) · شب (۲۰ تا ۰۸) — واحد یکپارچه مبالغ: <strong>تومان</strong>
             </div>
           </section>
         </div>
       </main>
 
       <footer className="px-6 py-4 text-center text-xs text-slate-500 border-t border-slate-200/60 bg-white/70">
-        درمانگاه شبانه‌روزی پاستور · سامانه پذیرش، کلینیک و مدیریت پاستور پلاس
+        {CLINIC_DISPLAY_NAME} · سامانه جامع پذیرش، کلینیک و حسابداری ({CLINIC_DOMAIN})
       </footer>
     </div>
   );

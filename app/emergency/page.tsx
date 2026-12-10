@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { InsuranceRulesAlert } from '@/components/InsuranceRulesAlert';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { useClinic } from '@/src/context/ClinicContext';
 import { INSURERS } from '@/src/data/seed';
@@ -60,29 +61,29 @@ const SAMPLE_EXCEL_ROWS: Array<{
     code: '161',
     title: 'نبولایزر و اکسیژن‌تراپی (۳۰ دقیقه)',
     category: 'nursing',
-    freePrice: 1450000,
-    insuredPrice: 1100000,
+    freePrice: 145_000,
+    insuredPrice: 110_000,
   },
   {
     code: '162',
     title: 'سرم دکستروز سالین ۵۰۰ سی‌سی + ست',
     category: 'equipment_drug',
-    freePrice: 980000,
-    insuredPrice: 820000,
+    freePrice: 98_000,
+    insuredPrice: 82_000,
   },
   {
     code: '163',
     title: 'آمپول آپوتل (استامینوفن تزریقی ۱ گرم)',
     category: 'equipment_drug',
-    freePrice: 1150000,
-    insuredPrice: 940000,
+    freePrice: 115_000,
+    insuredPrice: 94_000,
   },
   {
     code: '164',
     title: 'شستشوی گوش و خارج کردن جسم خارجی',
     category: 'gp_visit',
-    freePrice: 2800000,
-    insuredPrice: 2150000,
+    freePrice: 280_000,
+    insuredPrice: 215_000,
   },
 ];
 
@@ -153,7 +154,9 @@ export default function EmergencyDepartmentPage() {
 
   // Encounter State
   const [selectedPatientId, setSelectedPatientId] = useState(emPatients[0]?.id ?? 'p-leila');
-  const [physicianName, setPhysicianName] = useState(emPhysicians[0]?.name ?? 'مهدی تقی‌زاده');
+  const [physicianName, setPhysicianName] = useState(
+    emPhysicians[0]?.name ?? 'دکتر مهدی تقی‌زاده'
+  );
   const [shift, setShift] = useState<ShiftType>('evening');
   const [selectedInsurer, setSelectedInsurer] = useState<string>('تأمین اجتماعی');
   const [visitTypeId, setVisitTypeId] = useState('vt-normal');
@@ -505,7 +508,7 @@ export default function EmergencyDepartmentPage() {
             <div>
               <div className="text-[11px] text-slate-500">مانده سقف بیمه</div>
               <div className="font-bold text-teal-800 tabular-nums mt-0.5">
-                {formatRials(inquiryResult.remainingCeiling)} ریال
+                {formatRials(inquiryResult.remainingCeiling)} تومان
               </div>
               <div className="text-[11px] text-slate-500">
                 تکمیلی: {inquiryResult.supplementaryInsurer ?? 'ندارد'}
@@ -514,7 +517,7 @@ export default function EmergencyDepartmentPage() {
             <div>
               <div className="text-[11px] text-slate-500">وام پاستور پلاس</div>
               <div className="font-bold text-emerald-700 tabular-nums mt-0.5">
-                {formatRials(inquiryResult.pasteurLoanRemaining ?? 0)} ریال
+                {formatRials(inquiryResult.pasteurLoanRemaining ?? 0)} تومان
               </div>
               <div className="text-[11px] text-slate-500">قابل کسر مستقیم</div>
             </div>
@@ -587,7 +590,7 @@ export default function EmergencyDepartmentPage() {
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
                       <span className="font-medium text-indigo-700 tabular-nums">
-                        {formatRials(price)} ریال
+                        {formatRials(price)} تومان
                       </span>
                       {linkedStock && (
                         <>
@@ -630,7 +633,7 @@ export default function EmergencyDepartmentPage() {
             {loanRemaining > 0 && (
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 tabular-nums">
                 <CreditCard className="w-3.5 h-3.5" />
-                <span>وام پاستور پلاس: {formatRials(loanRemaining)} ریال</span>
+                <span>وام پاستور پلاس: {formatRials(loanRemaining)} تومان</span>
               </span>
             )}
           </div>
@@ -701,6 +704,14 @@ export default function EmergencyDepartmentPage() {
               </select>
             </div>
           </div>
+
+          <InsuranceRulesAlert
+            insurerNames={[
+              selectedInsurer,
+              inquiryResult?.supplementaryInsurer,
+              selectedPatient?.supplementaryInsurances?.[0]?.insurerName,
+            ]}
+          />
 
           {coverageExpired && (
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 flex items-center gap-2 text-[11px]">
@@ -828,19 +839,19 @@ export default function EmergencyDepartmentPage() {
             <div>
               <div className="text-[11px] text-slate-500">سهم سازمان</div>
               <div className="font-bold text-teal-700 tabular-nums mt-0.5">
-                {formatRials(totalOrgShare)} ریال
+                {formatRials(totalOrgShare)} تومان
               </div>
             </div>
             <div>
               <div className="text-[11px] text-slate-500">تخفیف</div>
               <div className="font-bold text-indigo-600 tabular-nums mt-0.5">
-                {formatRials(totalDiscount)} ریال
+                {formatRials(totalDiscount)} تومان
               </div>
             </div>
             <div>
               <div className="text-[11px] text-slate-500">قابل پرداخت بیمار</div>
               <div className="font-bold text-slate-900 text-sm tabular-nums mt-0.5">
-                {formatRials(totalPatientPayable)} ریال
+                {formatRials(totalPatientPayable)} تومان
               </div>
             </div>
           </div>
@@ -858,7 +869,7 @@ export default function EmergencyDepartmentPage() {
                   onClick={() => setPayAmountInput(String(remainingDue))}
                   className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer tabular-nums"
                 >
-                  مبلغ باقی‌مانده: {formatRials(remainingDue)} ریال
+                  مبلغ باقی‌مانده: {formatRials(remainingDue)} تومان
                 </button>
               )}
             </div>
@@ -878,7 +889,7 @@ export default function EmergencyDepartmentPage() {
                 type="text"
                 value={payAmountInput}
                 onChange={(e) => setPayAmountInput(e.target.value)}
-                placeholder="مبلغ (ریال)"
+                placeholder="مبلغ (تومان)"
                 className="px-3 py-2 border border-slate-200 rounded-lg bg-white tabular-nums"
               />
               <button
@@ -911,7 +922,7 @@ export default function EmergencyDepartmentPage() {
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-emerald-700 tabular-nums">
-                      {formatRials(p.amount)} ریال
+                      {formatRials(p.amount)} تومان
                     </span>
                     <button
                       type="button"

@@ -108,19 +108,19 @@ export default function InsuranceIncomeReportPage() {
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-xs text-slate-500">جمع کل کارکرد بیمه‌ای و آزاد</div>
             <div className="mt-1 text-xl font-bold text-indigo-700 tabular-nums">
-              {formatRials(totals.gross)} ریال
+              {formatRials(totals.gross)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-xs text-slate-500">جمع مطالبات از سازمان‌های بیمه‌گر</div>
             <div className="mt-1 text-xl font-bold text-teal-700 tabular-nums">
-              {formatRials(totals.orgShare)} ریال
+              {formatRials(totals.orgShare)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-xs text-slate-500">جمع سهم پرداختی مراجعین</div>
             <div className="mt-1 text-xl font-bold text-emerald-700 tabular-nums">
-              {formatRials(totals.patientShare)} ریال
+              {formatRials(totals.patientShare)} تومان
             </div>
           </div>
         </div>
@@ -136,9 +136,9 @@ export default function InsuranceIncomeReportPage() {
                 <tr className="border-b border-slate-200 text-slate-500 text-[11px]">
                   <th className="py-2.5 text-start font-medium">نام بیمه‌گر / تعرفه</th>
                   <th className="py-2.5 text-center font-medium">تعداد قبض</th>
-                  <th className="py-2.5 text-start font-medium">کارکرد کل (ریال)</th>
-                  <th className="py-2.5 text-start font-medium">سهم سازمان (ریال)</th>
-                  <th className="py-2.5 text-start font-medium">سهم بیمار (ریال)</th>
+                  <th className="py-2.5 text-start font-medium">کارکرد کل (تومان)</th>
+                  <th className="py-2.5 text-start font-medium">سهم سازمان (تومان)</th>
+                  <th className="py-2.5 text-start font-medium">سهم بیمار (تومان)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

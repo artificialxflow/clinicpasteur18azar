@@ -72,7 +72,7 @@ export default function BranchesManagementPage() {
   return (
     <AppShell
       title="مدیریت شعب کلینیک"
-      subtitle="تعریف، ویرایش و پایش عملکرد شعب درمانگاه شبانه‌روزی پاستور پلاس"
+      subtitle="تعریف، ویرایش و پایش عملکرد شعب درمانگاه شبانه‌روزی پاستور"
       actions={
         <button
           type="button"
@@ -165,7 +165,7 @@ export default function BranchesManagementPage() {
                     </div>
                   </div>
                   <div className="p-2 rounded-lg bg-indigo-50/60">
-                    <div className="text-[10px] text-indigo-700">کارکرد (ریال)</div>
+                    <div className="text-[10px] text-indigo-700">کارکرد (تومان)</div>
                     <div className="text-xs font-bold text-indigo-900 tabular-nums mt-1">
                       {formatRials(brRevenue)}
                     </div>

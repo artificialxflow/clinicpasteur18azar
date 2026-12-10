@@ -223,7 +223,7 @@ export default function PatientsPage() {
                         <td className="py-3">
                           {debt > 0 ? (
                             <span className="font-bold text-amber-700 tabular-nums">
-                              {formatRials(debt)} ریال
+                              {formatRials(debt)} تومان
                             </span>
                           ) : (
                             <span className="text-emerald-700 font-medium">تسویه</span>
@@ -291,7 +291,7 @@ export default function PatientsPage() {
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-600 mb-1">مبلغ تسویه (ریال)</label>
+                <label className="block text-slate-600 mb-1">مبلغ تسویه (تومان)</label>
                 <input
                   required
                   value={settleAmount}

@@ -55,11 +55,11 @@ export function BrandLogo({
       {!compact && (
         <div className="flex flex-col leading-tight">
           <span className={`${textClass} text-slate-900 tracking-normal`}>
-            پاستور پلاس
+            درمانگاه شبانه‌روزی پاستور
           </span>
           {showSubtitle && (
             <span className="text-[11px] text-slate-500 font-normal">
-              درمانگاه شبانه‌روزی پاستور
+              سامانه پذیرش و مدیریت کلینیک
             </span>
           )}
         </div>

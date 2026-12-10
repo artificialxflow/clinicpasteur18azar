@@ -96,7 +96,9 @@ export default function SegregatedInventoryPage() {
       unit: unit.trim() || 'عدد',
       purchasePrice: parseInt(toEnglishDigits(purchasePrice).replace(/[^\d]/g, ''), 10) || 0,
       consumptionPrice:
-        parseInt(toEnglishDigits(consumptionPrice).replace(/[^\d]/g, ''), 10) || 0,
+        warehouse === 'emergency'
+          ? parseInt(toEnglishDigits(consumptionPrice).replace(/[^\d]/g, ''), 10) || 0
+          : 0,
       stock: Math.max(0, parseInt(toEnglishDigits(initialStock), 10) || 0),
       minStock: Math.max(1, parseInt(toEnglishDigits(minStock), 10) || 5),
     });
@@ -200,7 +202,7 @@ export default function SegregatedInventoryPage() {
         <div className="bg-white border border-slate-200/90 rounded-xl p-4">
           <div className="text-xs text-slate-500">ارزش کل موجودی (بهای خرید)</div>
           <div className="text-xl font-bold text-indigo-700 tabular-nums mt-1">
-            {formatRials(totalInventoryValue)} <span className="text-xs font-normal">ریال</span>
+            {formatRials(totalInventoryValue)} <span className="text-xs font-normal">تومان</span>
           </div>
         </div>
         <div className="bg-white border border-slate-200/90 rounded-xl p-4">
@@ -232,8 +234,10 @@ export default function SegregatedInventoryPage() {
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
                   <th className="py-2.5 px-3 text-start font-medium">کد</th>
                   <th className="py-2.5 px-3 text-start font-medium">نام کالا / ماده مصرفی</th>
-                  <th className="py-2.5 px-3 text-end font-medium">قیمت خرید</th>
-                  <th className="py-2.5 px-3 text-end font-medium">قیمت مصرف</th>
+                  <th className="py-2.5 px-3 text-end font-medium">قیمت خرید (تومان)</th>
+                  {warehouse === 'emergency' && (
+                    <th className="py-2.5 px-3 text-end font-medium">قیمت مصرف (تومان)</th>
+                  )}
                   <th className="py-2.5 px-3 text-center font-medium">موجودی فعلی</th>
                   <th className="py-2.5 px-3 text-center font-medium">وضعیت</th>
                 </tr>
@@ -241,7 +245,10 @@ export default function SegregatedInventoryPage() {
               <tbody className="divide-y divide-slate-100">
                 {scopedItems.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
+                    <td
+                      colSpan={warehouse === 'emergency' ? 6 : 5}
+                      className="py-8 text-center text-slate-500"
+                    >
                       کالایی در {WAREHOUSE_LABELS[warehouse]} این شعبه یافت نشد.
                     </td>
                   </tr>
@@ -257,9 +264,11 @@ export default function SegregatedInventoryPage() {
                         <td className="py-3 px-3 text-end tabular-nums text-slate-600">
                           {formatRials(item.purchasePrice)}
                         </td>
-                        <td className="py-3 px-3 text-end tabular-nums font-medium text-indigo-700">
-                          {formatRials(item.consumptionPrice)}
-                        </td>
+                        {warehouse === 'emergency' && (
+                          <td className="py-3 px-3 text-end tabular-nums font-medium text-indigo-700">
+                            {formatRials(item.consumptionPrice)}
+                          </td>
+                        )}
                         <td className="py-3 px-3 text-center tabular-nums font-bold text-slate-900">
                           {toPersianDigits(item.stock)} {item.unit}
                         </td>
@@ -492,8 +501,8 @@ export default function SegregatedInventoryPage() {
                   className="w-full px-3 py-2 border border-slate-200 rounded-lg"
                 />
               </div>
-              <div>
-                <label className="block text-slate-600 mb-1">قیمت خرید (ریال)</label>
+              <div className={warehouse === 'dental' ? 'col-span-2' : ''}>
+                <label className="block text-slate-600 mb-1">قیمت خرید (تومان)</label>
                 <input
                   type="text"
                   required
@@ -502,16 +511,18 @@ export default function SegregatedInventoryPage() {
                   className="w-full px-3 py-2 border border-slate-200 rounded-lg tabular-nums"
                 />
               </div>
-              <div>
-                <label className="block text-slate-600 mb-1">قیمت مصرف (ریال)</label>
-                <input
-                  type="text"
-                  required
-                  value={consumptionPrice}
-                  onChange={(e) => setConsumptionPrice(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg tabular-nums"
-                />
-              </div>
+              {warehouse === 'emergency' && (
+                <div>
+                  <label className="block text-slate-600 mb-1">قیمت مصرف (تومان)</label>
+                  <input
+                    type="text"
+                    required
+                    value={consumptionPrice}
+                    onChange={(e) => setConsumptionPrice(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-slate-600 mb-1">موجودی اولیه</label>
                 <input

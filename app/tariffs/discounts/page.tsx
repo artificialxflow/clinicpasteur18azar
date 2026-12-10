@@ -1,11 +1,19 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Percent, Plus, Power, ShieldCheck, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, Percent, Plus, Power, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { useClinic } from '@/src/context/ClinicContext';
 import { DEPARTMENT_LABELS, formatRials, toEnglishDigits, toPersianDigits } from '@/src/lib/format';
+
+const SAMPLE_INSURER_TARIFF_ROWS = [
+  { serviceCode: '201', serviceTitle: 'معاینه و ویزیت دندانپزشک', amount: 320_000 },
+  { serviceCode: '202', serviceTitle: 'ترمیم کامپوزیت یک‌سطحی', amount: 1_950_000 },
+  { serviceCode: '203', serviceTitle: 'عصب‌کشی دندان سه کاناله (RCT)', amount: 4_850_000 },
+  { serviceCode: '204', serviceTitle: 'روکش زیرکونیا (تمام سرامیک)', amount: 5_900_000 },
+  { serviceCode: '208', serviceTitle: 'گرافی پری‌اپیکال (تک دندان)', amount: 135_000 },
+];
 
 export default function InsurancesAndDiscountsPage() {
   const {
@@ -18,6 +26,7 @@ export default function InsurancesAndDiscountsPage() {
     updateVisitTypePercent,
     upsertProfessionalDiscount,
     deleteProfessionalDiscount,
+    importInsurerTariffsBulk,
   } = useClinic();
 
   const [tab, setTab] = useState<'insurers' | 'simple' | 'professional'>('insurers');
@@ -27,14 +36,46 @@ export default function InsurancesAndDiscountsPage() {
   const [insName, setInsName] = useState('');
   const [insCode, setInsCode] = useState('');
   const [insFranchise, setInsFranchise] = useState('70');
-  const [insCeiling, setInsCeiling] = useState('35000000');
+  const [insCeiling, setInsCeiling] = useState('3500000');
   const [insRules, setInsRules] = useState('');
+
+  // Insurer Tariff Excel Import state
+  const [importInsurerName, setImportInsurerName] = useState('بیمه آسیا (تکمیلی)');
+  const [importPreviewRows, setImportPreviewRows] = useState(SAMPLE_INSURER_TARIFF_ROWS);
+  const [importFileName, setImportFileName] = useState('asia_dental_tariffs_1405.csv');
 
   // Professional discount state
   const [proVtId, setProVtId] = useState(visitTypes[0]?.id ?? '');
   const [proServiceId, setProServiceId] = useState(services[0]?.id ?? '');
   const [proInsurer, setProInsurer] = useState('آزاد');
   const [proPercent, setProPercent] = useState('20');
+
+  const handleParseTariffCsv = (file: File) => {
+    setImportFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? '');
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const parsed: typeof SAMPLE_INSURER_TARIFF_ROWS = [];
+      for (let i = 0; i < lines.length; i++) {
+        const cols = lines[i].split(/[,\t;]/).map((c) => c.trim());
+        if (cols.length < 2) continue;
+        if (i === 0 && (cols[0].includes('کد') || cols[0].toLowerCase() === 'code')) continue;
+        parsed.push({
+          serviceCode: toEnglishDigits(cols[0]),
+          serviceTitle: cols[1] || '',
+          amount:
+            parseInt(toEnglishDigits(cols[2] || cols[1] || '0').replace(/[^\d]/g, ''), 10) ||
+            500_000,
+        });
+      }
+      setImportPreviewRows(parsed.length > 0 ? parsed : SAMPLE_INSURER_TARIFF_ROWS);
+    };
+    reader.readAsText(file);
+  };
 
   const handleAddInsurer = (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,7 +177,7 @@ export default function InsurancesAndDiscountsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">سقف تعهد سالانه (ریال)</label>
+                  <label className="block text-slate-600 mb-1">سقف تعهد سالانه (تومان)</label>
                   <input
                     value={insCeiling}
                     onChange={(e) => setInsCeiling(e.target.value)}
@@ -144,11 +185,11 @@ export default function InsurancesAndDiscountsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">ضوابط و توضیحات</label>
+                  <label className="block text-slate-600 mb-1">ضوابط و توجهات الزامی بیمه</label>
                   <input
                     value={insRules}
                     onChange={(e) => setInsRules(e.target.value)}
-                    placeholder="نیاز به گرافی قبل و بعد..."
+                    placeholder="نیاز به گرافی قبل و بعد، کسر فرانشیز..."
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg"
                   />
                 </div>
@@ -164,6 +205,94 @@ export default function InsurancesAndDiscountsPage() {
               </div>
             </form>
 
+            {/* Insurer-Specific Excel/CSV Tariff Importer */}
+            <section className="bg-white border border-teal-200/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-teal-700" />
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      ایمپورت اکسل تعرفه اختصاصی هر شرکت بیمه
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      بارگذاری فایل اکسل (CSV) تعرفه‌های قراردادی دندانپزشکی یا اورژانس مختص بیمه انتخاب‌شده (ستون‌ها: کد خدمت، نام خدمت، تعرفه به تومان)
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={importInsurerName}
+                    onChange={(e) => setImportInsurerName(e.target.value)}
+                    className="px-3 py-2 border border-slate-200 rounded-lg bg-white font-medium"
+                  >
+                    {insuranceCompanies.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-medium cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-teal-700" />
+                    <span>انتخاب فایل اکسل/CSV</span>
+                    <input
+                      type="file"
+                      accept=".csv,.txt,.tsv"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleParseTariffCsv(f);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      importInsurerTariffsBulk(
+                        importInsurerName,
+                        importPreviewRows.map((r) => ({
+                          serviceCodeOrTitle: r.serviceCode || r.serviceTitle,
+                          amount: r.amount,
+                        }))
+                      )
+                    }
+                    className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold cursor-pointer"
+                  >
+                    ثبت {toPersianDigits(importPreviewRows.length)} تعرفه برای «{importInsurerName}»
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px]">
+                      <th className="py-2 px-3 text-start font-medium">کد خدمت</th>
+                      <th className="py-2 px-3 text-start font-medium">شرح خدمت</th>
+                      <th className="py-2 px-3 text-end font-medium">
+                        تعرفه قراردادی {importInsurerName} (تومان)
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {importPreviewRows.map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 px-3 tabular-nums text-slate-600">
+                          {toPersianDigits(row.serviceCode)}
+                        </td>
+                        <td className="py-2 px-3 font-medium text-slate-900">{row.serviceTitle}</td>
+                        <td className="py-2 px-3 text-end font-bold text-teal-700 tabular-nums">
+                          {formatRials(row.amount)} تومان
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                فایل آماده بارگذاری: <span dir="ltr">{importFileName}</span>
+              </div>
+            </section>
+
             <section className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
@@ -172,7 +301,7 @@ export default function InsurancesAndDiscountsPage() {
                       <th className="py-2.5 text-start font-medium">نام بیمه / کد</th>
                       <th className="py-2.5 text-start font-medium">فرانشیز (سهم بیمار)</th>
                       <th className="py-2.5 text-start font-medium">سقف تعهد پیش‌فرض</th>
-                      <th className="py-2.5 text-start font-medium">ضوابط پوشش</th>
+                      <th className="py-2.5 text-start font-medium">ضوابط و توجهات پوشش</th>
                       <th className="py-2.5 text-start font-medium">وضعیت</th>
                       <th className="py-2.5 text-end font-medium">عملیات</th>
                     </tr>
@@ -189,10 +318,12 @@ export default function InsurancesAndDiscountsPage() {
                         </td>
                         <td className="py-3 tabular-nums">
                           {ins.defaultCeilingAmount > 0
-                            ? `${formatRials(ins.defaultCeilingAmount)} ریال`
+                            ? `${formatRials(ins.defaultCeilingAmount)} تومان`
                             : 'بدون سقف'}
                         </td>
-                        <td className="py-3 text-slate-600 max-w-xs">{ins.rules || '—'}</td>
+                        <td className="py-3 text-rose-800 font-medium max-w-xs">
+                          {ins.rules || '—'}
+                        </td>
                         <td className="py-3">
                           <span
                             className={`font-bold ${

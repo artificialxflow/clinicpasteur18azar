@@ -46,7 +46,7 @@ export default function NewPatientPage() {
   const [insurerName, setInsurerName] = useState('تأمین اجتماعی');
   const [policyNumber, setPolicyNumber] = useState('');
   const [franchisePercent, setFranchisePercent] = useState('70');
-  const [ceilingAmount, setCeilingAmount] = useState('35000000');
+  const [ceilingAmount, setCeilingAmount] = useState('3500000');
   const [validUntil, setValidUntil] = useState('1405/12/29');
   const [installmentAllowed, setInstallmentAllowed] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -307,7 +307,7 @@ export default function NewPatientPage() {
               />
             </div>
             <div>
-              <label className="block text-slate-600 mb-1">سقف تعهد (ریال)</label>
+              <label className="block text-slate-600 mb-1">سقف تعهد (تومان)</label>
               <input
                 value={ceilingAmount}
                 onChange={(e) => setCeilingAmount(e.target.value)}

@@ -1,22 +1,152 @@
+// ============================================================================
+// Pasteur Clinic Reception & Comprehensive Accounting (clinic.pasteur.plus)
+// Dual-Schema PostgreSQL Blueprint:
+//   - @@schema("public") -> Read-only reference models owned by pasteur.plus
+//   - @@schema("clinic") -> Dedicated models owned by clinic.pasteur.plus
+// Currency convention: All monetary amounts in @@schema("clinic") are stored
+// in Toman (BigInt) to match the unified UI & prevent 32-bit overflow.
+// ============================================================================
+
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
 }
 
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
+  schemas   = ["public", "clinic"]
 }
 
+// ============================================================================
+// PART 1: READ-ONLY REFERENCE MODELS FROM PASTEUR PLUS (@@schema("public"))
+// DO NOT run destructive migrations on these tables from clinic.pasteur.plus.
+// ============================================================================
+
+model User {
+  id                     String                  @id @default(cuid())
+  phone                  String                  @unique
+  nationalId             String?                 @unique
+  firstName              String?
+  lastName               String?
+  email                  String?                 @unique
+  role                   String                  @default("PATIENT")
+  isActive               Boolean                 @default(true)
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  patientProfile         PatientProfile?
+  dependents             Dependent[]
+  membershipApplications MembershipApplication[]
+  installmentPlans       InstallmentPlan[]
+  clinicPatients         ClinicPatient[]
+
+  @@schema("public")
+}
+
+model PatientProfile {
+  id          String    @id @default(cuid())
+  userId      String    @unique
+  nationalId  String?
+  birthDate   String?
+  address     String?
+  occupation  String?
+  homePhone   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@schema("public")
+}
+
+model Dependent {
+  id          String   @id @default(cuid())
+  userId      String
+  firstName   String
+  lastName    String
+  nationalId  String?
+  relation    String
+  birthDate   String?
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@schema("public")
+}
+
+model MembershipApplication {
+  id             String   @id @default(cuid())
+  userId         String
+  status         String   @default("PENDING")
+  contractCode   String?  @unique
+  approvedLimit  BigInt   @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@schema("public")
+}
+
+model InstallmentPlan {
+  id              String               @id @default(cuid())
+  userId          String
+  contractCode    String?              @unique
+  /// Discriminator in pasteur.plus: clinic credit/loan plans use source = "loan"
+  source          String               @default("loan")
+  status          String               @default("ACTIVE")
+  totalAmount     BigInt               @default(0)
+  usedAmount      BigInt               @default(0)
+  validUntil      String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments        InstallmentPayment[]
+  clinicDeductions PasteurLoanDeduction[]
+
+  @@index([userId, source])
+  @@schema("public")
+}
+
+model InstallmentPayment {
+  id                String          @id @default(cuid())
+  installmentPlanId String
+  installmentNumber Int
+  amount            BigInt
+  dueDate           DateTime
+  paidAt            DateTime?
+  status            String          @default("PENDING")
+  createdAt         DateTime        @default(now())
+
+  installmentPlan   InstallmentPlan @relation(fields: [installmentPlanId], references: [id], onDelete: Cascade)
+
+  @@index([installmentPlanId])
+  @@schema("public")
+}
+
+// ============================================================================
+// PART 2: CLINIC & ACCOUNTING ENUMS (@@schema("clinic"))
+// ============================================================================
+
 enum StaffRole {
-  reception
+  superadmin
   manager
+  reception
   accountant
+  account_viewer
+  insurance_officer
   dentist
   specialist_dentist
   physician
   specialist_physician
   nurse
+
+  @@schema("clinic")
 }
 
 enum Department {
@@ -24,24 +154,36 @@ enum Department {
   emergency
   laser
   specialists
+
+  @@schema("clinic")
 }
 
+/// Shift Hours:
+/// - morning: 08:00 - 14:00
+/// - evening: 14:00 - 20:00
+/// - night:   20:00 - 08:00
 enum ShiftType {
   morning
   evening
   night
+
+  @@schema("clinic")
 }
 
 enum VisitStatus {
   open
   final
   void
+
+  @@schema("clinic")
 }
 
 enum DischargeType {
   pending
   free
   insured
+
+  @@schema("clinic")
 }
 
 enum PaymentMethod {
@@ -53,40 +195,136 @@ enum PaymentMethod {
   check
   credit
   refund
+
+  @@schema("clinic")
 }
 
 enum EmergencyCategory {
   gp_visit
   nursing
   equipment_drug
+
+  @@schema("clinic")
 }
 
 enum WarehouseType {
   dental
   emergency
+
+  @@schema("clinic")
 }
 
 enum CommissionType {
   percent
   fixed
+
+  @@schema("clinic")
 }
 
 enum DentalPaymentModel {
   cash
   pasteur_plus
   corporate
+
+  @@schema("clinic")
 }
 
+enum LabStage {
+  molded
+  sent_to_lab
+  returned_to_clinic
+  delivered
+
+  @@schema("clinic")
+}
+
+enum AccountingTxnKind {
+  income
+  expense
+
+  @@schema("clinic")
+}
+
+enum AccountingIncomeSource {
+  pasteur_plus
+  emergency
+  dental
+  beauty
+  insurance
+  equipment_rent
+  partner_deposit
+  other
+
+  @@schema("clinic")
+}
+
+enum AccountingPayMethod {
+  cash
+  pos
+  transfer
+  online
+  insurance
+  check
+
+  @@schema("clinic")
+}
+
+enum AccountingAccount {
+  cash_box
+  shahr
+  shahr_joint
+  refah
+  refah_joint
+  melli_joint
+  check_box
+  sepah
+
+  @@schema("clinic")
+}
+
+enum ExpenseUnit {
+  emergency
+  dental
+  beauty
+  admin
+
+  @@schema("clinic")
+}
+
+enum ExpensePaymentStatus {
+  paid
+  unpaid
+  partial
+
+  @@schema("clinic")
+}
+
+enum InsuranceClaimStatus {
+  ready
+  submitted
+  under_review
+  approved
+  partial_paid
+  settled
+  rejected
+
+  @@schema("clinic")
+}
+
+// ============================================================================
+// PART 3: CLINIC OPERATIONS MODELS (@@schema("clinic"))
+// ============================================================================
+
 model Branch {
-  id                     String                   @id @default(cuid())
-  code                   String                   @unique
+  id                     String                    @id @default(cuid())
+  code                   String                    @unique
   name                   String
   city                   String
   address                String
   phone                  String
-  active                 Boolean                  @default(true)
-  createdAt              DateTime                 @default(now())
-  updatedAt              DateTime                 @updatedAt
+  active                 Boolean                   @default(true)
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
 
   userBranches           ClinicUserBranch[]
   patients               ClinicPatient[]
@@ -99,6 +337,11 @@ model Branch {
   payments               PaymentTransaction[]
   loanDeductions         PasteurLoanDeduction[]
   commissionRules        CommissionRule[]
+  accountingTransactions AccountingTransaction[]
+  insuranceClaims        InsuranceClaim[]
+  closedPeriods          ClosedAccountingPeriod[]
+
+  @@schema("clinic")
 }
 
 model ClinicUser {
@@ -116,6 +359,9 @@ model ClinicUser {
   invoices         Invoice[]
   payments         PaymentTransaction[]
   stockMovements   StockMovement[]
+  accountingTxns   AccountingTransaction[]
+
+  @@schema("clinic")
 }
 
 model ClinicUserBranch {
@@ -126,6 +372,7 @@ model ClinicUserBranch {
   branch   Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
   @@unique([userId, branchId])
+  @@schema("clinic")
 }
 
 model ClinicPatient {
@@ -133,6 +380,7 @@ model ClinicPatient {
   branchId           String
   department         Department
   fileNumber         String
+  pasteurUserId      String?
   firstName          String
   lastName           String
   nationalId         String
@@ -147,12 +395,13 @@ model ClinicPatient {
   birthDate          String?
   referralSource     String?
   installmentAllowed Boolean                    @default(false)
-  creditAmount       Int                        @default(0)
+  creditAmount       BigInt                     @default(0)
   dischargeType      DischargeType              @default(pending)
   createdAt          DateTime                   @default(now())
   updatedAt          DateTime                   @updatedAt
 
   branch             Branch                     @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  pasteurUser        User?                      @relation(fields: [pasteurUserId], references: [id], onDelete: SetNull)
   coverages          PatientInsuranceCoverage[]
   medicalHistory     MedicalHistory?
   dentalKardex       DentalKardex?
@@ -166,19 +415,23 @@ model ClinicPatient {
   @@unique([branchId, department, fileNumber])
   @@index([nationalId])
   @@index([branchId, department])
+  @@index([pasteurUserId])
+  @@schema("clinic")
 }
 
 model PatientInsuranceCoverage {
   id               String        @id @default(cuid())
   patientId        String
   isSupplementary  Boolean       @default(false)
+  /// 0 = base insurer, 1 = supplementary slot 1, 2 = supplementary slot 2
   slotIndex        Int           @default(0)
   insurerName      String        @default("بیمه ندارد")
   insuranceType    String?
   policyNumber     String?
+  /// Individual patient franchise % (overrides company default when set)
   franchisePercent Int           @default(0)
-  ceilingAmount    Int           @default(0)
-  consumedAmount   Int           @default(0)
+  ceilingAmount    BigInt        @default(0)
+  consumedAmount   BigInt        @default(0)
   validFrom        String?
   validUntil       String?
   createdAt        DateTime      @default(now())
@@ -186,7 +439,22 @@ model PatientInsuranceCoverage {
 
   patient          ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
-  @@index([patientId])
+  @@index([patientId, isSupplementary, slotIndex])
+  @@schema("clinic")
+}
+
+model InsuranceCompany {
+  id                      String   @id @default(cuid())
+  name                    String   @unique
+  code                    String   @unique
+  defaultFranchisePercent Int      @default(30)
+  defaultCeilingAmount    BigInt   @default(0)
+  /// Displayed in bold red alert banner across all reception desks
+  rules                   String   @default("")
+  active                  Boolean  @default(true)
+  updatedAt               DateTime @updatedAt
+
+  @@schema("clinic")
 }
 
 model MedicalHistory {
@@ -211,6 +479,8 @@ model MedicalHistory {
   updatedAt           DateTime      @updatedAt
 
   patient             ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@schema("clinic")
 }
 
 model DentalKardex {
@@ -233,10 +503,12 @@ model DentalKardex {
 
   patient            ClinicPatient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
   branch             Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@schema("clinic")
 }
 
 model ToothTreatmentPlan {
-  id            String        @id @default(cuid())
+  id            String         @id @default(cuid())
   patientId     String
   toothCode     String
   quadrant      String
@@ -245,54 +517,74 @@ model ToothTreatmentPlan {
   serviceId     String
   serviceTitle  String
   condition     String
-  estimatedCost Int           @default(0)
+  estimatedCost BigInt         @default(0)
   dentistName   String
   shamsiDate    String
   notes         String?
-  status        String        @default("planned")
-  createdAt     DateTime      @default(now())
+  status        String         @default("planned")
+  createdAt     DateTime       @default(now())
 
-  patient       ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient       ClinicPatient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
   service       ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   @@index([patientId])
+  @@schema("clinic")
 }
 
 model CompletedDentalService {
-  id                  String         @id @default(cuid())
-  patientId           String
-  branchId            String
-  shamsiDate          String
-  systemLogged        Boolean        @default(true)
-  dentistName         String
-  assistantName       String?
-  toothCode           String
-  serviceId           String
-  serviceDescription  String
-  sessionsCount       Int            @default(1)
-  tariffAmount        Int            @default(0)
-  dentistFee          Int            @default(0)
-  consumablesCost     Int            @default(0)
-  radiography         Boolean        @default(false)
-  radiographyNote     String?
-  hasLaboratory       Boolean        @default(false)
-  laboratoryNote      String?
-  insurerName         String?
-  insuranceNumber     String?
-  insuranceExpiry     String?
-  bookletPage         String?
-  prescriptionDate    String?
-  insuranceRegistered Boolean        @default(false)
-  receivedAmount      Int            @default(0)
-  debtAmount          Int            @default(0)
-  notes               String?
-  createdAt           DateTime       @default(now())
+  id                      String         @id @default(cuid())
+  patientId               String
+  branchId                String
+  shamsiDate              String
+  shift                   ShiftType      @default(morning)
+  systemLogged            Boolean        @default(true)
+  dentistName             String
+  assistantName           String?
+  toothCode               String
+  toothSurfaces           String[]
+  serviceId               String
+  serviceDescription      String
+  sessionsCount           Int            @default(1)
+  tariffAmount            BigInt         @default(0)
+  dentistFee              BigInt         @default(0)
+  /// Auto-calculated from linked Dental Warehouse item purchasePrice (not manual)
+  consumablesCost         BigInt         @default(0)
+  selectedWarehouseItemId String?
+  radiography             Boolean        @default(false)
+  /// Auto-added PA radiography tariff when radiography = true
+  radiographyFee          BigInt         @default(0)
+  radiographyNote         String?
+  /// 3-Stage Dental Laboratory tracking
+  hasLaboratory           Boolean        @default(false)
+  labStage                LabStage?
+  labName                 String?
+  labSentDate             String?
+  labReturnedDate         String?
+  labDeliveredDate        String?
+  laboratoryNote          String?
+  insurerName             String?
+  insuranceNumber         String?
+  insuranceExpiry         String?
+  bookletPage             String?
+  prescriptionDate        String?
+  insuranceRegistered     Boolean        @default(false)
+  /// Marked by insurance_officer -> highlighted blue in Kardex table
+  sentToInsurance         Boolean        @default(false)
+  sentToInsuranceAt       String?
+  sentToInsuranceBy       String?
+  receivedAmount          BigInt         @default(0)
+  debtAmount              BigInt         @default(0)
+  notes                   String?
+  createdAt               DateTime       @default(now())
 
-  patient             ClinicPatient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  branch              Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  service             ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  patient                 ClinicPatient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  branch                  Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  service                 ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   @@index([patientId, branchId])
+  @@index([hasLaboratory, labStage])
+  @@index([dentistName, shamsiDate, shift])
+  @@schema("clinic")
 }
 
 model FollowUpRecord {
@@ -307,6 +599,7 @@ model FollowUpRecord {
   patient    ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
   @@index([patientId])
+  @@schema("clinic")
 }
 
 model EmergencyEncounter {
@@ -327,7 +620,8 @@ model EmergencyEncounter {
   branch                 Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
   patient                ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Restrict)
 
-  @@index([branchId, shamsiDate])
+  @@index([branchId, shamsiDate, shift])
+  @@schema("clinic")
 }
 
 model ServiceCatalog {
@@ -344,22 +638,26 @@ model ServiceCatalog {
   treatmentPlans        ToothTreatmentPlan[]
   completedDental       CompletedDentalService[]
   invoiceLines          InvoiceLine[]
+  commissionRules       CommissionRule[]
 
   @@unique([department, code])
   @@index([department])
+  @@schema("clinic")
 }
 
 model ServiceTariff {
   id          String         @id @default(cuid())
   serviceId   String
   insurerName String
-  amount      Int
+  amount      BigInt
   title       String
   isoCode     String?
 
   service     ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Cascade)
 
   @@unique([serviceId, insurerName])
+  @@index([insurerName])
+  @@schema("clinic")
 }
 
 model DiscountGroup {
@@ -367,19 +665,26 @@ model DiscountGroup {
   title           String    @unique
   discountPercent Int       @default(0)
   invoices        Invoice[]
+
+  @@schema("clinic")
 }
 
 model CommissionRule {
-  id            String         @id @default(cuid())
+  id            String          @id @default(cuid())
   personnelName String
   role          StaffRole
   department    Department
   branchId      String?
-  type          CommissionType @default(percent)
+  serviceId     String?
+  type          CommissionType  @default(percent)
   value         Int
-  active        Boolean        @default(true)
+  active        Boolean         @default(true)
 
-  branch        Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch        Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  service       ServiceCatalog? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  @@index([personnelName, department])
+  @@schema("clinic")
 }
 
 model WarehouseItem {
@@ -389,8 +694,9 @@ model WarehouseItem {
   code             String
   name             String
   unit             String
-  purchasePrice    Int             @default(0)
-  consumptionPrice Int             @default(0)
+  purchasePrice    BigInt          @default(0)
+  /// Used for Emergency warehouse patient billing; hidden/0 for Dental warehouse
+  consumptionPrice BigInt          @default(0)
   stock            Int             @default(0)
   minStock         Int             @default(5)
   linkedServiceId  String?
@@ -401,6 +707,7 @@ model WarehouseItem {
 
   @@unique([branchId, warehouse, code])
   @@index([branchId, warehouse])
+  @@schema("clinic")
 }
 
 model StockMovement {
@@ -410,7 +717,7 @@ model StockMovement {
   itemId          String
   type            String
   qty             Int
-  unitCost        Int           @default(0)
+  unitCost        BigInt        @default(0)
   reference       String
   shamsiDate      String
   shamsiTime      String
@@ -423,39 +730,47 @@ model StockMovement {
   createdByUser   ClinicUser    @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
 
   @@index([branchId, warehouse, shamsiDate])
+  @@schema("clinic")
 }
 
 model Invoice {
-  id                   String                 @id @default(cuid())
-  branchId             String
-  shift                ShiftType              @default(morning)
-  receiptSerial        String                 @unique
-  turnNumber           Int
-  patientId            String
-  department           Department
-  physicianName        String
-  discountGroupId      String
-  insurerName          String
-  supplementaryInsurer String?
-  supplementaryShare   Int                    @default(0)
-  status               VisitStatus            @default(final)
-  dischargeType        DischargeType          @default(free)
-  voidReasonTitle      String?
-  createdByUserId      String
-  consumablesTotal     Int                    @default(0)
-  shamsiDate           String
-  shamsiTime           String
-  createdAt            DateTime               @default(now())
+  id                     String                 @id @default(cuid())
+  branchId               String
+  shift                  ShiftType              @default(morning)
+  receiptSerial          String                 @unique
+  turnNumber             Int
+  patientId              String
+  department             Department
+  physicianName          String
+  discountGroupId        String
+  insurerName            String
+  supplementaryInsurer   String?
+  supplementaryShare     BigInt                 @default(0)
+  status                 VisitStatus            @default(final)
+  dischargeType          DischargeType          @default(free)
+  voidReasonTitle        String?
+  createdByUserId        String
+  consumablesTotal       BigInt                 @default(0)
+  /// Split dental discount: dentist share is deducted from dentist net commission
+  dentistDiscountPercent Int                    @default(0)
+  clinicDiscountPercent  Int                    @default(0)
+  dentistDiscountAmount  BigInt                 @default(0)
+  clinicDiscountAmount   BigInt                 @default(0)
+  shamsiDate             String
+  shamsiTime             String
+  createdAt              DateTime               @default(now())
 
-  branch               Branch                 @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  patient              ClinicPatient          @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  discountGroup        DiscountGroup          @relation(fields: [discountGroupId], references: [id], onDelete: Restrict)
-  createdByUser        ClinicUser             @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
-  lines                InvoiceLine[]
-  payments             PaymentTransaction[]
-  loanDeductions       PasteurLoanDeduction[]
+  branch                 Branch                 @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient                ClinicPatient          @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  discountGroup          DiscountGroup          @relation(fields: [discountGroupId], references: [id], onDelete: Restrict)
+  createdByUser          ClinicUser             @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  lines                  InvoiceLine[]
+  payments               PaymentTransaction[]
+  loanDeductions         PasteurLoanDeduction[]
 
-  @@index([branchId, department, shamsiDate])
+  @@index([branchId, department, shamsiDate, shift])
+  @@index([physicianName, shamsiDate])
+  @@schema("clinic")
 }
 
 model InvoiceLine {
@@ -463,16 +778,18 @@ model InvoiceLine {
   invoiceId           String
   serviceId           String
   qty                 Int            @default(1)
-  unitPrice           Int
-  manualPriceOverride Int?
-  discountAmount      Int            @default(0)
-  orgShare            Int            @default(0)
-  patientShare        Int            @default(0)
+  unitPrice           BigInt
+  manualPriceOverride BigInt?
+  discountAmount      BigInt         @default(0)
+  orgShare            BigInt         @default(0)
+  patientShare        BigInt         @default(0)
+  consumablesCost     BigInt         @default(0)
 
   invoice             Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   service             ServiceCatalog @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   @@index([invoiceId])
+  @@schema("clinic")
 }
 
 model PaymentTransaction {
@@ -480,7 +797,7 @@ model PaymentTransaction {
   branchId        String
   invoiceId       String
   method          PaymentMethod
-  amount          Int
+  amount          BigInt
   checkNumber     String?
   checkDueOn      String?
   refCode         String?
@@ -495,24 +812,192 @@ model PaymentTransaction {
   createdByUser   ClinicUser    @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
 
   @@index([branchId, shamsiDate])
+  @@schema("clinic")
 }
 
 model PasteurLoanDeduction {
-  id             String        @id @default(cuid())
-  patientId      String
-  branchId       String
-  invoiceId      String?
-  contractCode   String
-  amount         Int
-  remainingAfter Int
-  description    String
-  shamsiDate     String
-  shamsiTime     String
-  createdAt      DateTime      @default(now())
+  id                String           @id @default(cuid())
+  patientId         String
+  branchId          String
+  invoiceId         String?
+  installmentPlanId String?
+  contractCode      String
+  amount            BigInt
+  remainingAfter    BigInt
+  description       String
+  shamsiDate        String
+  shamsiTime        String
+  createdAt         DateTime         @default(now())
 
-  patient        ClinicPatient @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  branch         Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  invoice        Invoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  patient           ClinicPatient    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  branch            Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  invoice           Invoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  installmentPlan   InstallmentPlan? @relation(fields: [installmentPlanId], references: [id], onDelete: SetNull)
 
   @@index([patientId, branchId])
+  @@index([installmentPlanId])
+  @@schema("clinic")
+}
+
+// ============================================================================
+// PART 4: COMPREHENSIVE 6-TAB CLINIC ACCOUNTING MODELS (@@schema("clinic"))
+// ============================================================================
+
+model ClinicPartner {
+  id            String                @id @default(cuid())
+  name          String                @unique
+  active        Boolean               @default(true)
+  createdAt     DateTime              @default(now())
+
+  shareHistory  PartnerShareVersion[]
+  payouts       PartnerPayout[]
+  transactions  AccountingTransaction[]
+
+  @@schema("clinic")
+}
+
+/// Versioned profit-share percentages effective from a Shamsi date (e.g., 1402/01/01, 1404/01/01)
+model PartnerShareVersion {
+  id            String        @id @default(cuid())
+  partnerId     String
+  percent       Float
+  effectiveFrom String
+  createdAt     DateTime      @default(now())
+
+  partner       ClinicPartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@unique([partnerId, effectiveFrom])
+  @@index([effectiveFrom])
+  @@schema("clinic")
+}
+
+model ExpenseCategory {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  isDefault Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@schema("clinic")
+}
+
+model AccountingTransaction {
+  id                  String                  @id @default(cuid())
+  branchId            String
+  kind                AccountingTxnKind
+  shamsiDate          String
+  shamsiTime          String
+  amount              BigInt
+  // Income fields
+  incomeSource        AccountingIncomeSource?
+  insurerName         String?
+  isOpeningBalance    Boolean                 @default(false)
+  // Expense fields
+  expenseCategory     String?
+  unit                ExpenseUnit?
+  vendorName          String?
+  invoiceNumber       String?
+  receiptFileKey      String?
+  paymentStatus       ExpensePaymentStatus?
+  paidAmount          BigInt                  @default(0)
+  // Shared payment/account fields
+  paymentMethod       AccountingPayMethod
+  account             AccountingAccount
+  receiptCode         String
+  partnerId           String?
+  description         String
+  bankImportBatchId   String?
+  createdByUserId     String
+  createdByName       String
+  // Accountant delete-request -> Superadmin approval workflow
+  deleteRequestedBy   String?
+  deleteRequestReason String?
+  deleteRequestedAt   String?
+  deletedAt           DateTime?
+  deletedBy           String?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  branch              Branch                  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  partner             ClinicPartner?          @relation(fields: [partnerId], references: [id], onDelete: SetNull)
+  createdByUser       ClinicUser              @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, kind, shamsiDate])
+  @@index([partnerId, kind])
+  @@index([deletedAt])
+  @@schema("clinic")
+}
+
+model PartnerPayout {
+  id            String              @id @default(cuid())
+  partnerId     String
+  fiscalYear    String
+  amount        BigInt
+  shamsiDate    String
+  paymentMethod AccountingPayMethod
+  account       AccountingAccount
+  note          String?
+  createdAt     DateTime            @default(now())
+
+  partner       ClinicPartner       @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId, fiscalYear])
+  @@schema("clinic")
+}
+
+model InsuranceClaim {
+  id              String               @id @default(cuid())
+  branchId        String
+  insurerName     String
+  invoiceNumber   String               @unique
+  billMonth       String
+  billYear        String
+  submittedDate   String
+  submittedAmount BigInt
+  approvedAmount  BigInt               @default(0)
+  rejectedAmount  BigInt               @default(0)
+  receivedDate    String?
+  receivedAmount  BigInt               @default(0)
+  status          InsuranceClaimStatus @default(ready)
+  notes           String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  branch          Branch               @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, insurerName, status])
+  @@index([billYear, billMonth])
+  @@schema("clinic")
+}
+
+model ClosedAccountingPeriod {
+  id        String   @id @default(cuid())
+  branchId  String
+  /// Format: YYYY/MM (Shamsi), e.g., "1405/08"
+  yearMonth String
+  closedBy  String
+  closedAt  String
+  note      String?
+  createdAt DateTime @default(now())
+
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, yearMonth])
+  @@schema("clinic")
+}
+
+model AccountingAuditLog {
+  id          String    @id @default(cuid())
+  shamsiDate  String
+  shamsiTime  String
+  actorName   String
+  actorRole   StaffRole
+  action      String
+  targetType  String
+  targetLabel String
+  details     String
+  createdAt   DateTime  @default(now())
+
+  @@index([shamsiDate])
+  @@schema("clinic")
 }

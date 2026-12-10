@@ -99,7 +99,7 @@ export default function TreasuryPage() {
               <span>خالص دریافتی صندوق</span>
             </div>
             <div className="mt-1 text-lg font-bold text-indigo-700 tabular-nums">
-              {formatRials(netCollected)} ریال
+              {formatRials(netCollected)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
@@ -108,19 +108,19 @@ export default function TreasuryPage() {
               <span>تسویه با وام پاستور پلاس</span>
             </div>
             <div className="mt-1 text-lg font-bold text-emerald-700 tabular-nums">
-              {formatRials(byMethod.pasteur_plus)} ریال
+              {formatRials(byMethod.pasteur_plus)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-[11px] text-slate-500">کارتخوان + نقد + کارت‌به‌کارت</div>
             <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-              {formatRials(byMethod.pos + byMethod.cash + byMethod.card_transfer)} ریال
+              {formatRials(byMethod.pos + byMethod.cash + byMethod.card_transfer)} تومان
             </div>
           </div>
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
             <div className="text-[11px] text-slate-500">نسیه / بدهکاری ثبت‌شده</div>
             <div className="mt-1 text-lg font-bold text-amber-700 tabular-nums">
-              {formatRials(byMethod.credit)} ریال
+              {formatRials(byMethod.credit)} تومان
             </div>
           </div>
         </div>
@@ -162,7 +162,7 @@ export default function TreasuryPage() {
                   <th className="py-2.5 text-start font-medium">تاریخ و ساعت</th>
                   <th className="py-2.5 text-start font-medium">شعبه</th>
                   <th className="py-2.5 text-start font-medium">روش پرداخت</th>
-                  <th className="py-2.5 text-start font-medium">مبلغ (ریال)</th>
+                  <th className="py-2.5 text-start font-medium">مبلغ (تومان)</th>
                   <th className="py-2.5 text-start font-medium">بیمار / قبض</th>
                   <th className="py-2.5 text-start font-medium">کاربر ثبت‌کننده</th>
                   <th className="py-2.5 text-start font-medium">مرجع / توضیح</th>

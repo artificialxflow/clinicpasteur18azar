@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { InsuranceRulesAlert } from '@/components/InsuranceRulesAlert';
 import { useClinic } from '@/src/context/ClinicContext';
 import { recalculateAllLines } from '@/src/lib/billing';
 import {
@@ -252,7 +253,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
     const clean = Number(toEnglishDigits(payAmount).replace(/[^\d]/g, '')) || totals.remaining;
     if (clean <= 0) return;
     if (payMethod === 'pasteur_plus' && clean > loanRemaining) {
-      setErrorMsg(`مبلغ انتخابی از مانده وام پاستور پلاس (${formatRials(loanRemaining)} ریال) بیشتر است.`);
+      setErrorMsg(`مبلغ انتخابی از مانده وام پاستور پلاس (${formatRials(loanRemaining)} تومان) بیشتر است.`);
       return;
     }
     setDraftPayments((prev) => [
@@ -444,75 +445,83 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
               </div>
 
               {selectedPatient && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-                  <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">
-                      {department === 'laser' ? 'پزشک / اپراتور لیزر' : 'پزشک متخصص'}
-                    </label>
-                    <select
-                      value={activePhysician}
-                      onChange={(e) => setPhysicianName(e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
-                    >
-                      {fallbackPhysicians.map((ph) => (
-                        <option key={ph.id} value={ph.name}>
-                          {ph.name} ({ph.specialty})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">بیمه / تعرفه</label>
-                    <select
-                      value={insurerName}
-                      onChange={(e) => {
-                        setInsurerName(e.target.value);
-                        setDischargeType(e.target.value === 'آزاد' ? 'free' : 'insured');
-                      }}
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
-                    >
-                      <option value="آزاد">تعرفه آزاد</option>
-                      {insuranceCompanies
-                        .filter((c) => c.active)
-                        .map((c) => (
-                          <option key={c.id} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] text-slate-500 mb-1">
-                      گروه تخفیف و شیفت
-                    </label>
-                    <div className="flex gap-1.5">
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">
+                        {department === 'laser' ? 'پزشک / اپراتور لیزر' : 'پزشک متخصص'}
+                      </label>
                       <select
-                        value={visitTypeId}
-                        onChange={(e) => setVisitTypeId(e.target.value)}
-                        className="flex-1 min-w-0 px-2 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
+                        value={activePhysician}
+                        onChange={(e) => setPhysicianName(e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
                       >
-                        {visitTypes.map((vt) => (
-                          <option key={vt.id} value={vt.id}>
-                            {vt.title}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={shift}
-                        onChange={(e) => setShift(e.target.value as ShiftType)}
-                        className="w-24 px-2 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
-                      >
-                        {(['morning', 'evening', 'night'] as ShiftType[]).map((s) => (
-                          <option key={s} value={s}>
-                            {SHIFT_LABELS[s].split(' ')[1]}
+                        {fallbackPhysicians.map((ph) => (
+                          <option key={ph.id} value={ph.name}>
+                            {ph.name} ({ph.specialty})
                           </option>
                         ))}
                       </select>
                     </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">بیمه / تعرفه</label>
+                      <select
+                        value={insurerName}
+                        onChange={(e) => {
+                          setInsurerName(e.target.value);
+                          setDischargeType(e.target.value === 'آزاد' ? 'free' : 'insured');
+                        }}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
+                      >
+                        <option value="آزاد">تعرفه آزاد</option>
+                        {insuranceCompanies
+                          .filter((c) => c.active)
+                          .map((c) => (
+                            <option key={c.id} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">
+                        گروه تخفیف و شیفت
+                      </label>
+                      <div className="flex gap-1.5">
+                        <select
+                          value={visitTypeId}
+                          onChange={(e) => setVisitTypeId(e.target.value)}
+                          className="flex-1 min-w-0 px-2 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
+                        >
+                          {visitTypes.map((vt) => (
+                            <option key={vt.id} value={vt.id}>
+                              {vt.title}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={shift}
+                          onChange={(e) => setShift(e.target.value as ShiftType)}
+                          className="w-28 px-2 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:border-indigo-500 focus:outline-none"
+                        >
+                          {(['morning', 'evening', 'night'] as ShiftType[]).map((s) => (
+                            <option key={s} value={s}>
+                              {SHIFT_LABELS[s]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                  <InsuranceRulesAlert
+                    insurerNames={[
+                      insurerName,
+                      selectedPatient.supplementaryInsurances?.[0]?.insurerName,
+                    ]}
+                  />
+                </>
               )}
             </section>
 
@@ -548,7 +557,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
                           {srv.title}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                          کد {toPersianDigits(srv.code)} · {formatRials(baseTariff)} ریال
+                          کد {toPersianDigits(srv.code)} · {formatRials(baseTariff)} تومان
                         </div>
                       </div>
                       <span className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
@@ -595,7 +604,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
                             </td>
                             <td className="py-2.5 text-slate-600">{v.physicianName}</td>
                             <td className="py-2.5 font-bold tabular-nums">
-                              {formatRials(sum)} ریال
+                              {formatRials(sum)} تومان
                             </td>
                             <td className="py-2.5 text-end">
                               <Link
@@ -628,7 +637,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
                     <span>اعتبار وام پاستور پلاس</span>
                   </div>
                   <div className="mt-1 text-sm font-bold text-emerald-900 tabular-nums">
-                    {formatRials(loanRemaining)} ریال
+                    {formatRials(loanRemaining)} تومان
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
@@ -637,7 +646,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
                     <span>مانده بدهی / نسیه قبلی</span>
                   </div>
                   <div className="mt-1 text-sm font-bold text-amber-900 tabular-nums">
-                    {formatRials(openDebt)} ریال
+                    {formatRials(openDebt)} تومان
                   </div>
                 </div>
               </div>
@@ -691,7 +700,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
                             />
                           </div>
                           <div>
-                            <span className="text-slate-500 block mb-0.5">تعرفه دستی (ریال)</span>
+                            <span className="text-slate-500 block mb-0.5">تعرفه دستی (تومان)</span>
                             <input
                               type="text"
                               value={
@@ -721,24 +730,24 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
                 <div className="flex justify-between text-slate-600">
                   <span>جمع کل خدمات</span>
-                  <span className="tabular-nums">{formatRials(totals.gross)} ریال</span>
+                  <span className="tabular-nums">{formatRials(totals.gross)} تومان</span>
                 </div>
                 {totals.orgShare > 0 && (
                   <div className="flex justify-between text-teal-700">
                     <span>سهم سازمان ({effectiveInsurer})</span>
-                    <span className="tabular-nums">-{formatRials(totals.orgShare)} ریال</span>
+                    <span className="tabular-nums">-{formatRials(totals.orgShare)} تومان</span>
                   </div>
                 )}
                 {totals.discount > 0 && (
                   <div className="flex justify-between text-indigo-700">
                     <span>تخفیف گروه پذیرش</span>
-                    <span className="tabular-nums">-{formatRials(totals.discount)} ریال</span>
+                    <span className="tabular-nums">-{formatRials(totals.discount)} تومان</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-slate-200 flex justify-between font-bold text-sm text-slate-900">
                   <span>مبلغ قابل پرداخت بیمار</span>
                   <span className="text-indigo-700 tabular-nums">
-                    {formatRials(totals.patientShare)} ریال
+                    {formatRials(totals.patientShare)} تومان
                   </span>
                 </div>
               </div>
@@ -786,7 +795,7 @@ export function QuickDepartmentDesk({ department, title, subtitle }: QuickDepart
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="font-bold tabular-nums text-emerald-900">
-                            {formatRials(dp.amount)} ریال
+                            {formatRials(dp.amount)} تومان
                           </span>
                           <button
                             type="button"

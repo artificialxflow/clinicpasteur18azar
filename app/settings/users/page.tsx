@@ -8,9 +8,12 @@ import { DEPARTMENT_LABELS, ROLE_LABELS, toPersianDigits } from '@/src/lib/forma
 import type { Department, StaffRole } from '@/src/types/clinic';
 
 const ALL_ROLES: StaffRole[] = [
+  'superadmin',
   'manager',
   'reception',
   'accountant',
+  'account_viewer',
+  'insurance_officer',
   'dentist',
   'specialist_dentist',
   'physician',

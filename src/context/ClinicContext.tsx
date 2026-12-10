@@ -2,8 +2,13 @@
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type {
+  AccountingAccount,
+  AccountingAuditLog,
+  AccountingPayMethod,
+  AccountingTransaction,
   Branch,
   ClinicNotification,
+  ClosedAccountingPeriod,
   CommissionRule,
   CompletedDentalService,
   Coverage,
@@ -11,9 +16,14 @@ import type {
   DischargeType,
   EmergencyCategory,
   FollowUpRecord,
+  InsuranceClaimRecord,
   InsuranceCompany,
+  LabStage,
   MedicalHistory,
   NationalIdInquiryResult,
+  Partner,
+  PartnerPayout,
+  PartnerShareHistory,
   PasteurLoanAccount,
   PasteurLoanDeduction,
   Patient,
@@ -72,13 +82,25 @@ import {
   createEmptyMedicalHistory,
 } from '@/src/data/seed';
 import {
+  SEED_ACCOUNTING_AUDIT_LOGS,
+  SEED_ACCOUNTING_TRANSACTIONS,
+  SEED_CLOSED_PERIODS,
+  SEED_INSURANCE_CLAIMS,
+  SEED_PARTNERS,
+  SEED_PARTNER_PAYOUTS,
+  SEED_PARTNER_SHARES,
+} from '@/src/data/accountingSeed';
+import {
   CURRENT_SHAMSI_DATE,
   CURRENT_SHAMSI_TIME,
-  formatRials,
+  DEFAULT_EXPENSE_CATEGORIES,
+  formatToman,
+  getShamsiYearMonth,
+  isManagerRole,
   toEnglishDigits,
   toPersianDigits,
 } from '@/src/lib/format';
-import { validateCoverageSubmission } from '@/src/lib/billing';
+import { calculateSupplementaryShare, resolveTariffAmount, validateCoverageSubmission } from '@/src/lib/billing';
 
 export interface NewPatientPayload {
   branchId?: string;
@@ -122,10 +144,15 @@ export interface CreateVisitPayload {
   insurerName: string;
   supplementaryInsurer?: string;
   supplementaryShare?: number;
+  supplementarySlotIndex?: 0 | 1;
   dischargeType?: DischargeType;
   shamsiDate: string;
   shamsiTime: string;
   lines: VisitLine[];
+  dentistDiscountPercent?: number;
+  clinicDiscountPercent?: number;
+  dentistDiscountAmount?: number;
+  clinicDiscountAmount?: number;
   payments: Array<{
     method: PaymentMethod;
     amount: number;
@@ -141,6 +168,17 @@ export interface UpdateFinalizedVisitPayload {
   physicianName: string;
   visitTypeId: string;
   lines: VisitLine[];
+}
+
+export interface BankStatementImportRow {
+  shamsiDate: string;
+  shamsiTime: string;
+  credit: number; // بستانکار -> ورودی
+  debit: number; // بدهکار -> مخارج
+  account: AccountingAccount;
+  receiptCode: string;
+  description: string;
+  categoryOrSource?: string;
 }
 
 export interface ClinicContextValue {
@@ -162,7 +200,7 @@ export interface ClinicContextValue {
     username: string,
     password: string,
     branchId: string
-  ) => { ok: boolean; error?: string };
+  ) => { ok: boolean; user?: StaffUser; error?: string };
   loginAs: (userId: string, branchId?: string) => void;
   switchRole: (role: StaffRole) => void;
   logout: () => void;
@@ -192,7 +230,7 @@ export interface ClinicContextValue {
   balances: PatientBalance[];
   commissionRules: CommissionRule[];
 
-  // Dental Kardex, Odontogram, Follow-up & Pasteur Plus Loans
+  // Dental Kardex, Odontogram, Lab, Follow-up & Pasteur Plus Loans
   toothStates: Record<string, Record<string, ToothSurfaceState>>;
   treatmentPlans: ToothTreatmentPlanItem[];
   completedDentalServices: CompletedDentalService[];
@@ -203,6 +241,16 @@ export interface ClinicContextValue {
   // Segregated Dual Warehouse
   warehouseItems: WarehouseItem[];
   stockMovements: StockMovement[];
+
+  // 6-Tab Comprehensive Accounting Module
+  accountingTransactions: AccountingTransaction[];
+  expenseCategories: string[];
+  partners: Partner[];
+  partnerShares: PartnerShareHistory[];
+  partnerPayouts: PartnerPayout[];
+  insuranceClaims: InsuranceClaimRecord[];
+  closedPeriods: ClosedAccountingPeriod[];
+  accountingAuditLogs: AccountingAuditLog[];
 
   // Notifications & Toasts
   notifications: ClinicNotification[];
@@ -218,8 +266,9 @@ export interface ClinicContextValue {
   getPatientLoan: (patientId: string) => PasteurLoanAccount | undefined;
   getVisitPayments: (visitId: string) => Payment[];
   inquireInsuranceByNationalId: (nationalId: string) => NationalIdInquiryResult;
+  isPeriodClosed: (yearMonth: string, branchId?: string) => boolean;
 
-  // Patient & Dental Kardex Mutations
+  // Patient, Dental Kardex, Insurance Officer & 3-Stage Lab Mutations
   addPatient: (payload: NewPatientPayload) => { ok: boolean; patient?: Patient; error?: string };
   updatePatient: (patientId: string, patch: Partial<Patient>) => void;
   updatePatientMedicalHistory: (patientId: string, patch: Partial<MedicalHistory>) => void;
@@ -252,7 +301,16 @@ export interface ClinicContextValue {
     item: Omit<CompletedDentalService, 'id' | 'branchId'>,
     deductDentalItemId?: string
   ) => void;
-  toggleDentalServiceFlag: (id: string, field: 'hasLaboratory' | 'radiography' | 'insuranceRegistered' | 'systemLogged') => void;
+  toggleDentalServiceFlag: (
+    id: string,
+    field: 'hasLaboratory' | 'radiography' | 'insuranceRegistered' | 'systemLogged'
+  ) => void;
+  markDentalServiceSentToInsurance: (id: string, sent: boolean) => { ok: boolean; error?: string };
+  advanceLabStage: (
+    completedServiceId: string,
+    nextStage: LabStage,
+    labName?: string
+  ) => { ok: boolean; error?: string };
   addFollowUp: (item: Omit<FollowUpRecord, 'id'>) => void;
   updateFollowUpResult: (id: string, result: string) => void;
   deductPasteurLoan: (
@@ -295,6 +353,10 @@ export interface ClinicContextValue {
       insuredPrice: number;
     }>
   ) => number;
+  importInsurerTariffsBulk: (
+    insurerName: string,
+    rows: Array<{ serviceCodeOrTitle: string; amount: number; isoCode?: string }>
+  ) => number;
   upsertTariff: (tariff: Omit<Tariff, 'id' | 'numericId'> & { id?: string }) => {
     ok: boolean;
     error?: string;
@@ -334,6 +396,39 @@ export interface ClinicContextValue {
     reference: string;
     note?: string;
   }) => { ok: boolean; error?: string };
+
+  // Accounting Module Mutations
+  addAccountingTransaction: (
+    tx: Omit<AccountingTransaction, 'id' | 'branchId' | 'createdByUserId' | 'createdByName'>
+  ) => { ok: boolean; error?: string };
+  updateAccountingTransaction: (
+    id: string,
+    patch: Partial<AccountingTransaction>
+  ) => { ok: boolean; error?: string };
+  requestOrExecuteDeleteTransaction: (
+    id: string,
+    reason: string
+  ) => { ok: boolean; error?: string; mode?: 'deleted' | 'requested' };
+  resolveDeleteRequest: (id: string, approve: boolean) => { ok: boolean; error?: string };
+  importBankStatementRows: (rows: BankStatementImportRow[]) => {
+    ok: boolean;
+    importedCount: number;
+    skippedDuplicates: number;
+    error?: string;
+  };
+  addExpenseCategory: (name: string) => { ok: boolean; error?: string };
+  upsertPartnerShare: (
+    partnerId: string,
+    percent: number,
+    effectiveFrom: string
+  ) => { ok: boolean; error?: string };
+  addPartnerPayout: (
+    payout: Omit<PartnerPayout, 'id'>
+  ) => { ok: boolean; error?: string };
+  upsertInsuranceClaim: (
+    claim: Omit<InsuranceClaimRecord, 'id' | 'branchId'> & { id?: string }
+  ) => { ok: boolean; error?: string };
+  toggleClosePeriod: (yearMonth: string, note?: string) => { ok: boolean; error?: string };
 }
 
 const ClinicContext = createContext<ClinicContextValue | null>(null);
@@ -390,6 +485,22 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     SEED_STOCK_MOVEMENTS
   );
 
+  // 6-Tab Comprehensive Accounting Module
+  const [accountingTransactions, setAccountingTransactions] = useState<AccountingTransaction[]>(
+    SEED_ACCOUNTING_TRANSACTIONS
+  );
+  const [expenseCategories, setExpenseCategories] = useState<string[]>(DEFAULT_EXPENSE_CATEGORIES);
+  const [partners] = useState<Partner[]>(SEED_PARTNERS);
+  const [partnerShares, setPartnerShares] = useState<PartnerShareHistory[]>(SEED_PARTNER_SHARES);
+  const [partnerPayouts, setPartnerPayouts] = useState<PartnerPayout[]>(SEED_PARTNER_PAYOUTS);
+  const [insuranceClaims, setInsuranceClaims] = useState<InsuranceClaimRecord[]>(
+    SEED_INSURANCE_CLAIMS
+  );
+  const [closedPeriods, setClosedPeriods] = useState<ClosedAccountingPeriod[]>(SEED_CLOSED_PERIODS);
+  const [accountingAuditLogs, setAccountingAuditLogs] = useState<AccountingAuditLog[]>(
+    SEED_ACCOUNTING_AUDIT_LOGS
+  );
+
   // Notifications & Toasts
   const [notifications, setNotifications] = useState<ClinicNotification[]>(
     SEED_NOTIFICATIONS
@@ -431,6 +542,26 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       setNotifications((prev) => [ntf, ...prev]);
     },
     []
+  );
+
+  const pushAuditLog = useCallback(
+    (action: string, targetType: string, targetLabel: string, details: string) => {
+      setAccountingAuditLogs((prev) => [
+        {
+          id: `al-${prev.length + 100}`,
+          shamsiDate: CURRENT_SHAMSI_DATE,
+          shamsiTime: CURRENT_SHAMSI_TIME,
+          actorName: currentUser?.displayName ?? 'کاربر سیستم',
+          actorRole: currentUser?.role ?? 'accountant',
+          action,
+          targetType,
+          targetLabel,
+          details,
+        },
+        ...prev,
+      ]);
+    },
+    [currentUser]
   );
 
   const markNotificationRead = useCallback((id: string) => {
@@ -506,7 +637,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       title: `خوش آمدید، ${match.displayName}`,
       message: `ورود موفق به ${branchName}`,
     });
-    return { ok: true };
+    return { ok: true, user: match };
   };
 
   const loginAs = (userId: string, branchId?: string) => {
@@ -521,7 +652,9 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const switchRole = (role: StaffRole) => {
-    const match = users.find((u) => u.role === role && u.active);
+    const match =
+      users.find((u) => u.role === role && u.active) ??
+      (role === 'manager' ? users.find((u) => u.role === 'superadmin' && u.active) : undefined);
     if (match) setCurrentUserId(match.id);
   };
 
@@ -547,6 +680,16 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   const getVisitPayments = useCallback(
     (visitId: string) => payments.filter((p) => p.visitId === visitId),
     [payments]
+  );
+
+  const isPeriodClosed = useCallback(
+    (yearMonth: string, branchId?: string) => {
+      const targetBranch = branchId || activeBranchId;
+      return closedPeriods.some(
+        (cp) => cp.branchId === targetBranch && cp.yearMonth === yearMonth
+      );
+    },
+    [closedPeriods, activeBranchId]
   );
 
   const inquireInsuranceByNationalId = useCallback(
@@ -579,12 +722,11 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       const directoryHit = SEED_NATIONAL_ID_DIRECTORY.find((d) => d.nationalId === clean);
       if (directoryHit) return directoryHit;
 
-      // Deterministic realistic online inquiry simulation for any custom 10-digit National ID
       const lastDigit = Number(clean.slice(-1) || '0');
       const simulatedInsurers = [
-        { name: 'تأمین اجتماعی', type: 'اجباری (استعلام آنلاین)', franchise: 70, ceiling: 30000000 },
-        { name: 'بیمه سلامت همگانی', type: 'ایرانیان فعال', franchise: 65, ceiling: 22000000 },
-        { name: 'نیروهای مسلح', type: 'شاغلین', franchise: 60, ceiling: 45000000 },
+        { name: 'تأمین اجتماعی', type: 'اجباری (استعلام آنلاین)', franchise: 70, ceiling: 3000000 },
+        { name: 'بیمه سلامت همگانی', type: 'ایرانیان فعال', franchise: 65, ceiling: 2200000 },
+        { name: 'نیروهای مسلح', type: 'شاغلین', franchise: 60, ceiling: 4500000 },
       ];
       const chosen = simulatedInsurers[lastDigit % simulatedInsurers.length];
       return {
@@ -599,7 +741,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
         remainingCeiling: Math.round(chosen.ceiling * 0.85),
         validUntil: '1405/12/29',
         supplementaryInsurer: lastDigit % 2 === 0 ? 'بیمه آسیا (تکمیلی)' : undefined,
-        pasteurLoanRemaining: lastDigit % 2 === 0 ? 40000000 : 0,
+        pasteurLoanRemaining: lastDigit % 2 === 0 ? 4000000 : 0,
       };
     },
     [patients, coverages, pasteurLoans]
@@ -651,8 +793,8 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       installmentAllowed: payload.installmentAllowed,
       medicalHistory: createEmptyMedicalHistory(),
       supplementaryInsurances: [
-        { insurerName: 'ندارد', ceilingAmount: 0, validUntil: '' },
-        { insurerName: 'ندارد', ceilingAmount: 0, validUntil: '' },
+        { insurerName: 'ندارد', ceilingAmount: 0, consumedAmount: 0, franchisePercent: 20, validUntil: '' },
+        { insurerName: 'ندارد', ceilingAmount: 0, consumedAmount: 0, franchisePercent: 20, validUntil: '' },
       ],
       settlementSchedule: {
         patientDates: ['', '', ''],
@@ -793,7 +935,6 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     };
     setTreatmentPlans((prev) => [newItem, ...prev]);
 
-    // Reflect selected condition visually on Odontogram surfaces immediately
     const surfacesToMark = item.surfaces.length > 0 ? item.surfaces : (['O'] as ToothSurface[]);
     for (const s of surfacesToMark) {
       setToothSurfaceCondition(
@@ -818,7 +959,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     pushToast({
       type: 'success',
       title: `طرح درمان دندان ${item.toothCode} ثبت شد`,
-      message: `${item.serviceTitle} — تخمین: ${formatRials(item.estimatedCost)} ریال`,
+      message: `${item.serviceTitle} — تخمین: ${formatToman(item.estimatedCost)} تومان`,
     });
   };
 
@@ -841,36 +982,45 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     const hasLab =
       options?.hasLaboratory ??
       (plan.serviceTitle.includes('روکش') || plan.serviceTitle.includes('پروتز'));
+    const hasRadio = options?.radiography ?? plan.condition === 'rct';
+    const paFee = hasRadio ? resolveTariffAmount('srv-dn-pa', cov?.insurerName || 'آزاد', tariffs) : 0;
     const dentistFee = Math.round(plan.estimatedCost * 0.45);
-    const consumablesCost = options?.consumablesCost ?? Math.round(plan.estimatedCost * 0.14);
+    const consumablesCost = options?.consumablesCost ?? 0;
+    const totalDue = plan.estimatedCost + consumablesCost + paFee;
 
     const newCompleted: CompletedDentalService = {
       id: `cd-${Date.now()}`,
       patientId: plan.patientId,
       branchId: activeBranchId,
       date: CURRENT_SHAMSI_DATE,
+      shift: 'morning',
       systemLogged: true,
       dentistName: plan.dentistName,
       assistantName: options?.assistantName || 'سارا عباسی',
       toothCode: plan.toothCode,
+      toothSurfaces: plan.surfaces,
       serviceId: plan.serviceId,
       serviceDescription: plan.serviceTitle,
       sessionsCount: 1,
       tariffAmount: plan.estimatedCost,
       dentistFee,
       consumablesCost,
-      radiography: options?.radiography ?? plan.condition === 'rct',
-      radiographyNote: plan.condition === 'rct' ? 'گرافی PA کنترلی' : '',
+      radiography: hasRadio,
+      radiographyFee: paFee,
+      radiographyNote: hasRadio ? 'گرافی پری‌اپیکال (PA) کنترلی' : '',
       hasLaboratory: hasLab,
-      laboratoryNote: hasLab ? 'ارسال به لابراتوار طرف قرارداد' : '',
+      labStage: hasLab ? 'molded' : undefined,
+      labName: hasLab ? 'لابراتوار دیجیتال پارس' : undefined,
+      laboratoryNote: hasLab ? 'قالب‌گیری انجام شد — آماده ارسال به لابراتوار' : '',
       insurerName: cov?.insurerName || 'آزاد',
       insuranceNumber: cov?.policyNumber || '—',
       insuranceExpiry: cov?.validUntil || '—',
       bookletPage: '—',
       prescriptionDate: CURRENT_SHAMSI_DATE,
       insuranceRegistered: Boolean(cov && cov.insurerName !== 'آزاد' && cov.insurerName !== 'بیمه ندارد'),
+      sentToInsurance: false,
       receivedAmount: 0,
-      debtAmount: plan.estimatedCost,
+      debtAmount: totalDue,
       notes: plan.notes || 'منتقل‌شده از طرح درمان چارت دندان',
     };
 
@@ -881,113 +1031,8 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     pushToast({
       type: 'success',
       title: `درمان دندان ${plan.toothCode} به جدول درمان‌های انجام‌شده منتقل شد`,
+      message: hasLab ? 'به صورت خودکار در مرحله ۱ لابراتوار (قالب‌گیری‌شده) ثبت شد.' : undefined,
     });
-  };
-
-  const addCompletedDentalService = (
-    item: Omit<CompletedDentalService, 'id' | 'branchId'>,
-    deductDentalItemId?: string
-  ) => {
-    setCompletedDentalServices((prev) => [
-      {
-        ...item,
-        id: `cd-${prev.length + 1001}`,
-        branchId: activeBranchId,
-      },
-      ...prev,
-    ]);
-
-    if (deductDentalItemId) {
-      recordStockMovement({
-        branchId: activeBranchId,
-        warehouse: 'dental',
-        itemId: deductDentalItemId,
-        type: 'out',
-        qty: 1,
-        reference: `کاردکس دندانپزشکی (${item.toothCode})`,
-        note: item.serviceDescription,
-      });
-    }
-
-    pushToast({
-      type: 'success',
-      title: 'ردیف درمان انجام‌شده در کاردکس ثبت شد.',
-    });
-  };
-
-  const toggleDentalServiceFlag = (
-    id: string,
-    field: 'hasLaboratory' | 'radiography' | 'insuranceRegistered' | 'systemLogged'
-  ) => {
-    setCompletedDentalServices((prev) =>
-      prev.map((row) => (row.id === id ? { ...row, [field]: !row[field] } : row))
-    );
-  };
-
-  const addFollowUp = (item: Omit<FollowUpRecord, 'id'>) => {
-    setFollowUps((prev) => [{ ...item, id: `fu-${Date.now()}` }, ...prev]);
-    pushToast({ type: 'success', title: 'رکورد پیگیری (فالوآپ) ثبت شد.' });
-  };
-
-  const updateFollowUpResult = (id: string, result: string) => {
-    setFollowUps((prev) => prev.map((f) => (f.id === id ? { ...f, result } : f)));
-  };
-
-  const deductPasteurLoan = (
-    patientId: string,
-    amount: number,
-    description: string,
-    visitId?: string
-  ) => {
-    const loan = pasteurLoans.find((l) => l.patientId === patientId);
-    if (!loan || loan.status !== 'active') {
-      return { ok: false, error: 'برای این بیمار اعتبار فعال وام پاستور پلاس یافت نشد.' };
-    }
-    const remaining = Math.max(0, loan.allocatedAmount - loan.usedAmount);
-    if (amount <= 0 || amount > remaining) {
-      return {
-        ok: false,
-        error: `مبلغ درخواستی از مانده وام پاستور پلاس (${formatRials(remaining)} ریال) بیشتر است.`,
-      };
-    }
-
-    const nextUsed = loan.usedAmount + Math.round(amount);
-    const remainingAfter = Math.max(0, loan.allocatedAmount - nextUsed);
-
-    setPasteurLoans((prev) =>
-      prev.map((l) =>
-        l.id === loan.id
-          ? {
-              ...l,
-              usedAmount: nextUsed,
-              status: remainingAfter === 0 ? 'exhausted' : 'active',
-            }
-          : l
-      )
-    );
-
-    const deduction: PasteurLoanDeduction = {
-      id: `ld-${Date.now()}`,
-      patientId,
-      branchId: activeBranchId,
-      visitId,
-      amount: Math.round(amount),
-      remainingAfter,
-      description,
-      shamsiDate: CURRENT_SHAMSI_DATE,
-      shamsiTime: CURRENT_SHAMSI_TIME,
-    };
-    setLoanDeductions((prev) => [deduction, ...prev]);
-
-    const patient = patients.find((p) => p.id === patientId);
-    pushNotification({
-      title: 'کسر خودکار از وام پاستور پلاس',
-      message: `مبلغ ${formatRials(amount)} ریال از اعتبار ${patient ? `${patient.firstName} ${patient.lastName}` : 'بیمار'} کسر شد. مانده: ${formatRials(remainingAfter)} ریال.`,
-      category: 'loan',
-      href: '/dental',
-    });
-
-    return { ok: true };
   };
 
   const recordStockMovement = (payload: {
@@ -1027,7 +1072,13 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       itemName: targetItem.name,
       type: payload.type,
       qty,
-      unitCost: payload.unitCost ?? (payload.type === 'in' ? targetItem.purchasePrice : targetItem.consumptionPrice),
+      unitCost:
+        payload.unitCost ??
+        (payload.warehouse === 'dental'
+          ? targetItem.purchasePrice
+          : payload.type === 'in'
+            ? targetItem.purchasePrice
+            : targetItem.consumptionPrice),
       reference: payload.reference,
       shamsiDate: CURRENT_SHAMSI_DATE,
       shamsiTime: CURRENT_SHAMSI_TIME,
@@ -1048,11 +1099,232 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
+  const addCompletedDentalService = (
+    item: Omit<CompletedDentalService, 'id' | 'branchId'>,
+    deductDentalItemId?: string
+  ) => {
+    const selectedItem = deductDentalItemId
+      ? warehouseItems.find((w) => w.id === deductDentalItemId && w.warehouse === 'dental')
+      : undefined;
+
+    // Auto-calculate consumables cost from Dental Warehouse purchase price
+    const autoConsumablesCost = selectedItem ? selectedItem.purchasePrice : item.consumablesCost || 0;
+    // Auto-add PA radiograph tariff when radiography checkbox is enabled
+    const autoRadiographyFee = item.radiography
+      ? item.radiographyFee ?? resolveTariffAmount('srv-dn-pa', item.insurerName || 'آزاد', tariffs)
+      : 0;
+    const computedDebt = Math.max(
+      0,
+      item.tariffAmount + autoConsumablesCost + autoRadiographyFee - (item.receivedAmount || 0)
+    );
+
+    const record: CompletedDentalService = {
+      ...item,
+      id: `cd-${Date.now()}`,
+      branchId: activeBranchId,
+      shift: item.shift || 'morning',
+      consumablesCost: autoConsumablesCost,
+      selectedWarehouseItemId: selectedItem?.id,
+      selectedWarehouseItemName: selectedItem?.name,
+      radiographyFee: autoRadiographyFee,
+      labStage: item.hasLaboratory ? item.labStage || 'molded' : undefined,
+      labName: item.hasLaboratory ? item.labName || 'لابراتوار دیجیتال پارس' : undefined,
+      sentToInsurance: false,
+      debtAmount: computedDebt,
+    };
+
+    setCompletedDentalServices((prev) => [record, ...prev]);
+
+    if (selectedItem) {
+      recordStockMovement({
+        branchId: activeBranchId,
+        warehouse: 'dental',
+        itemId: selectedItem.id,
+        type: 'out',
+        qty: 1,
+        unitCost: selectedItem.purchasePrice,
+        reference: `کاردکس دندانپزشکی (${item.toothCode})`,
+        note: item.serviceDescription,
+      });
+    }
+
+    const extras: string[] = [];
+    if (selectedItem) extras.push(`ماده مصرفی (${formatToman(autoConsumablesCost)} تومان)`);
+    if (item.radiography && autoRadiographyFee > 0)
+      extras.push(`گرافی PA (${formatToman(autoRadiographyFee)} تومان)`);
+    if (item.hasLaboratory) extras.push('ثبت خودکار در مرحله ۱ لابراتوار');
+
+    pushToast({
+      type: 'success',
+      title: 'ردیف درمان انجام‌شده در کاردکس ثبت شد.',
+      message: extras.length > 0 ? extras.join(' · ') : undefined,
+    });
+  };
+
+  const toggleDentalServiceFlag = (
+    id: string,
+    field: 'hasLaboratory' | 'radiography' | 'insuranceRegistered' | 'systemLogged'
+  ) => {
+    setCompletedDentalServices((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        const nextVal = !row[field];
+        if (field === 'hasLaboratory') {
+          return {
+            ...row,
+            hasLaboratory: nextVal,
+            labStage: nextVal ? row.labStage || 'molded' : undefined,
+            labName: nextVal ? row.labName || 'لابراتوار دیجیتال پارس' : row.labName,
+          };
+        }
+        if (field === 'radiography') {
+          const paFee = nextVal
+            ? resolveTariffAmount('srv-dn-pa', row.insurerName || 'آزاد', tariffs)
+            : 0;
+          return {
+            ...row,
+            radiography: nextVal,
+            radiographyFee: paFee,
+          };
+        }
+        return { ...row, [field]: nextVal };
+      })
+    );
+  };
+
+  const markDentalServiceSentToInsurance = (id: string, sent: boolean) => {
+    if (currentUser?.role !== 'insurance_officer' && !isManagerRole(currentUser?.role)) {
+      return {
+        ok: false,
+        error: 'علامت‌گذاری ارسال به بیمه فقط توسط «مسئول بیمه» یا «مدیر کل» مجاز است.',
+      };
+    }
+    setCompletedDentalServices((prev) =>
+      prev.map((row) =>
+        row.id === id
+          ? {
+              ...row,
+              sentToInsurance: sent,
+              insuranceRegistered: sent ? true : row.insuranceRegistered,
+              sentToInsuranceAt: sent ? CURRENT_SHAMSI_DATE : undefined,
+              sentToInsuranceBy: sent ? currentUser?.displayName || 'مسئول بیمه' : undefined,
+            }
+          : row
+      )
+    );
+    pushToast({
+      type: 'success',
+      title: sent ? 'ردیف با رنگ متمایز به‌عنوان «ارسال‌شده به بیمه» ثبت شد.' : 'وضعیت ارسال به بیمه لغو شد.',
+    });
+    return { ok: true };
+  };
+
+  const advanceLabStage = (completedServiceId: string, nextStage: LabStage, labName?: string) => {
+    setCompletedDentalServices((prev) =>
+      prev.map((row) => {
+        if (row.id !== completedServiceId) return row;
+        return {
+          ...row,
+          hasLaboratory: true,
+          labStage: nextStage,
+          labName: labName || row.labName || 'لابراتوار دیجیتال پارس',
+          labSentDate:
+            nextStage === 'sent_to_lab' ? row.labSentDate || CURRENT_SHAMSI_DATE : row.labSentDate,
+          labReturnedDate:
+            nextStage === 'returned_to_clinic'
+              ? row.labReturnedDate || CURRENT_SHAMSI_DATE
+              : row.labReturnedDate,
+          labDeliveredDate:
+            nextStage === 'delivered' ? CURRENT_SHAMSI_DATE : row.labDeliveredDate,
+        };
+      })
+    );
+    const stageToast: Record<LabStage, string> = {
+      molded: 'وضعیت لابراتوار به «قالب‌گیری‌شده» بازگشت.',
+      sent_to_lab: 'قالب به لابراتوار ارسال شد (انتقال به تب ارسال‌شده / بازگشت).',
+      returned_to_clinic: 'محصول لابراتوار به کلینیک بازگشت و آماده تحویل به بیمار است.',
+      delivered: 'پروتز/روکش به بیمار تحویل داده شد (انتقال به تب تحویل‌داده‌شده‌ها).',
+    };
+    pushToast({ type: 'success', title: stageToast[nextStage] });
+    return { ok: true };
+  };
+
+  const addFollowUp = (item: Omit<FollowUpRecord, 'id'>) => {
+    setFollowUps((prev) => [{ ...item, id: `fu-${Date.now()}` }, ...prev]);
+    pushToast({ type: 'success', title: 'رکورد پیگیری (فالوآپ) ثبت شد.' });
+  };
+
+  const updateFollowUpResult = (id: string, result: string) => {
+    setFollowUps((prev) => prev.map((f) => (f.id === id ? { ...f, result } : f)));
+  };
+
+  const deductPasteurLoan = (
+    patientId: string,
+    amount: number,
+    description: string,
+    visitId?: string
+  ) => {
+    const loan = pasteurLoans.find((l) => l.patientId === patientId);
+    if (!loan || loan.status !== 'active') {
+      return { ok: false, error: 'برای این بیمار اعتبار فعال وام پاستور پلاس یافت نشد.' };
+    }
+    const remaining = Math.max(0, loan.allocatedAmount - loan.usedAmount);
+    if (amount <= 0 || amount > remaining) {
+      return {
+        ok: false,
+        error: `مبلغ درخواستی از مانده وام پاستور پلاس (${formatToman(remaining)} تومان) بیشتر است.`,
+      };
+    }
+
+    const nextUsed = loan.usedAmount + Math.round(amount);
+    const remainingAfter = Math.max(0, loan.allocatedAmount - nextUsed);
+
+    setPasteurLoans((prev) =>
+      prev.map((l) =>
+        l.id === loan.id
+          ? {
+              ...l,
+              usedAmount: nextUsed,
+              status: remainingAfter === 0 ? 'exhausted' : 'active',
+            }
+          : l
+      )
+    );
+
+    const deduction: PasteurLoanDeduction = {
+      id: `ld-${Date.now()}`,
+      patientId,
+      branchId: activeBranchId,
+      visitId,
+      amount: Math.round(amount),
+      remainingAfter,
+      description,
+      shamsiDate: CURRENT_SHAMSI_DATE,
+      shamsiTime: CURRENT_SHAMSI_TIME,
+    };
+    setLoanDeductions((prev) => [deduction, ...prev]);
+
+    const patient = patients.find((p) => p.id === patientId);
+    pushNotification({
+      title: 'کسر خودکار از وام پاستور پلاس',
+      message: `مبلغ ${formatToman(amount)} تومان از اعتبار ${patient ? `${patient.firstName} ${patient.lastName}` : 'بیمار'} کسر شد. مانده: ${formatToman(remainingAfter)} تومان.`,
+      category: 'loan',
+      href: '/dental',
+    });
+
+    return { ok: true };
+  };
+
   const addWarehouseItem = (item: Omit<WarehouseItem, 'id'>) => {
     if (!item.name.trim() || !item.code.trim()) {
       return { ok: false, error: 'کد و نام کالا الزامی هستند.' };
     }
-    setWarehouseItems((prev) => [{ ...item, id: `wh-${Date.now()}` }, ...prev]);
+    const normalizedItem: WarehouseItem = {
+      ...item,
+      id: `wh-${Date.now()}`,
+      consumptionPrice: item.warehouse === 'dental' ? item.purchasePrice : item.consumptionPrice,
+    };
+    setWarehouseItems((prev) => [normalizedItem, ...prev]);
     pushToast({ type: 'success', title: `قلم «${item.name}» به انبار اضافه شد.` });
     return { ok: true };
   };
@@ -1076,6 +1348,39 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: guard.errorMessage };
     }
 
+    // Validate Supplementary Insurance Ceiling & Expiry
+    let matchedSupIdx = -1;
+    if (payload.supplementaryInsurer && payload.supplementaryInsurer !== 'ندارد') {
+      matchedSupIdx = patient.supplementaryInsurances.findIndex(
+        (s) => s.insurerName === payload.supplementaryInsurer
+      );
+      if (matchedSupIdx >= 0) {
+        const slot = patient.supplementaryInsurances[matchedSupIdx];
+        const supCheck = calculateSupplementaryShare(
+          payload.supplementaryShare || 1,
+          slot,
+          payload.shamsiDate
+        );
+        if ((payload.supplementaryShare ?? 0) > 0 && (supCheck.isCeilingExhausted || supCheck.isExpired)) {
+          return {
+            ok: false,
+            error:
+              supCheck.errorMessage ||
+              `امکان تسویه با بیمه تکمیلی «${slot.insurerName}» وجود ندارد.`,
+          };
+        }
+        if (
+          slot.ceilingAmount > 0 &&
+          (payload.supplementaryShare ?? 0) > supCheck.remainingCeiling
+        ) {
+          return {
+            ok: false,
+            error: `سهم بیمه تکمیلی از مانده سقف تعهد (${formatToman(supCheck.remainingCeiling)} تومان) بیشتر است.`,
+          };
+        }
+      }
+    }
+
     // Validate Pasteur Plus loan payment ceiling BEFORE committing
     const loanPayTotal = payload.payments
       .filter((p) => p.method === 'pasteur_plus')
@@ -1086,7 +1391,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       if (!loan || loan.status !== 'active' || loanPayTotal > remaining) {
         return {
           ok: false,
-          error: `اعتبار وام پاستور پلاس کافی نیست. مانده قابل استفاده: ${formatRials(remaining)} ریال`,
+          error: `اعتبار وام پاستور پلاس کافی نیست. مانده قابل استفاده: ${formatToman(remaining)} تومان`,
         };
       }
     }
@@ -1132,9 +1437,9 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     }
 
     const maxSerial = visits.reduce((acc, v) => {
-      const n = parseInt(v.receiptSerial, 10) || 337027;
+      const n = parseInt(v.receiptSerial, 10) || 337028;
       return Math.max(acc, n);
-    }, 337027);
+    }, 337028);
     const nextSerial = String(maxSerial + 1);
 
     const sameDayTurns = visits.filter(
@@ -1157,6 +1462,14 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       (sum, l) => sum + (l.consumablesCost ?? 0),
       0
     );
+
+    const totalDiscount = payload.lines.reduce((s, l) => s + l.discountAmount, 0);
+    const dentistPct = payload.dentistDiscountPercent ?? (payload.department === 'dental' ? 50 : 0);
+    const clinicPct = payload.clinicDiscountPercent ?? (payload.department === 'dental' ? 100 - dentistPct : 100);
+    const dentistDiscAmt =
+      payload.dentistDiscountAmount ?? Math.round(totalDiscount * (dentistPct / 100));
+    const clinicDiscAmt =
+      payload.clinicDiscountAmount ?? Math.max(0, totalDiscount - dentistDiscAmt);
 
     const newVisit: Visit = {
       id: visitId,
@@ -1183,6 +1496,10 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       shamsiLabel: `${toPersianDigits(shamsiDate)} - ${toPersianDigits(shamsiTime)}`,
       lines: payload.lines,
       consumablesTotal,
+      dentistDiscountPercent: totalDiscount > 0 ? dentistPct : undefined,
+      clinicDiscountPercent: totalDiscount > 0 ? clinicPct : undefined,
+      dentistDiscountAmount: totalDiscount > 0 ? dentistDiscAmt : undefined,
+      clinicDiscountAmount: totalDiscount > 0 ? clinicDiscAmt : undefined,
     };
 
     const newPayments: Payment[] = payload.payments
@@ -1211,7 +1528,19 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     setVisits((prev) => [newVisit, ...prev]);
     setPayments((prev) => [...newPayments, ...prev]);
     setPatients((prev) =>
-      prev.map((p) => (p.id === patient.id ? { ...p, dischargeType } : p))
+      prev.map((p) => {
+        if (p.id !== patient.id) return p;
+        const nextSup = [...p.supplementaryInsurances] as Patient['supplementaryInsurances'];
+        if (matchedSupIdx >= 0 && (payload.supplementaryShare ?? 0) > 0) {
+          nextSup[matchedSupIdx] = {
+            ...nextSup[matchedSupIdx],
+            consumedAmount:
+              (nextSup[matchedSupIdx].consumedAmount || 0) +
+              Math.round(payload.supplementaryShare || 0),
+          };
+        }
+        return { ...p, dischargeType, supplementaryInsurances: nextSup };
+      })
     );
 
     if (loanPayTotal > 0) {
@@ -1223,7 +1552,6 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       );
     }
 
-    // Automatically deduct segregated Emergency Warehouse stock!
     for (const ded of emergencyDeductions) {
       recordStockMovement({
         branchId: ded.item.branchId,
@@ -1267,7 +1595,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
         emergencyDeductions.length > 0
           ? 'موجودی تجهیزات و داروها به‌صورت خودکار از انبار اورژانس کسر گردید.'
           : loanPayTotal > 0
-            ? `مبلغ ${formatRials(loanPayTotal)} ریال از وام پاستور پلاس کسر شد.`
+            ? `مبلغ ${formatToman(loanPayTotal)} تومان از وام پاستور پلاس کسر شد.`
             : 'تراکنش با موفقیت در صندوق ثبت شد.',
     });
 
@@ -1290,7 +1618,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateFinalizedVisit = (payload: UpdateFinalizedVisitPayload) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'ویرایش قبض نهایی‌شده فقط در اختیار مدیریت است.' };
     }
     const target = visits.find((v) => v.id === payload.visitId);
@@ -1319,7 +1647,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const voidVisit = (visitId: string, voidReasonId: string) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'ابطال قبض فقط توسط مدیریت مجاز است.' };
     }
     const reason = voidReasons.find((r) => r.id === voidReasonId && r.active);
@@ -1362,7 +1690,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   ) => {
     const currentDebt = getPatientBalance(patientId);
     if (amount <= 0 || amount > currentDebt) {
-      return { ok: false, error: 'مبلغ تسویه باید بین ۱ ریال تا سقف مانده بدهی باشد.' };
+      return { ok: false, error: 'مبلغ تسویه باید بین ۱ تومان تا سقف مانده بدهی باشد.' };
     }
 
     if (method === 'pasteur_plus') {
@@ -1396,7 +1724,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     );
     pushToast({
       type: 'success',
-      title: `مبلغ ${formatRials(amount)} ریال از بدهی پرونده تسویه شد.`,
+      title: `مبلغ ${formatToman(amount)} تومان از بدهی پرونده تسویه شد.`,
     });
     return { ok: true };
   };
@@ -1520,8 +1848,60 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     return added;
   };
 
+  const importInsurerTariffsBulk = (
+    insurerName: string,
+    rows: Array<{ serviceCodeOrTitle: string; amount: number; isoCode?: string }>
+  ) => {
+    let upserted = 0;
+    let seq = tariffs.reduce((acc, t) => Math.max(acc, t.numericId), 800);
+    setTariffs((prev) => {
+      const next = [...prev];
+      for (const r of rows) {
+        const key = r.serviceCodeOrTitle.trim();
+        if (!key || !Number.isFinite(r.amount) || r.amount < 0) continue;
+        const matchedSrv = services.find(
+          (s) =>
+            s.code === toEnglishDigits(key) ||
+            s.title.includes(key) ||
+            key.includes(s.title)
+        );
+        if (!matchedSrv) continue;
+        const existingIdx = next.findIndex(
+          (t) => t.serviceId === matchedSrv.id && t.insurerName === insurerName
+        );
+        if (existingIdx >= 0) {
+          next[existingIdx] = {
+            ...next[existingIdx],
+            amount: Math.round(r.amount),
+            title: `تعرفه اختصاصی ${insurerName} (ایمپورت اکسل)`,
+            isoCode: r.isoCode || next[existingIdx].isoCode,
+          };
+        } else {
+          next.unshift({
+            id: `trf-${matchedSrv.id}-${insurerName}-${++seq}`,
+            numericId: seq,
+            serviceId: matchedSrv.id,
+            insurerName,
+            amount: Math.round(r.amount),
+            title: `تعرفه اختصاصی ${insurerName} (ایمپورت اکسل)`,
+            isoCode: r.isoCode || matchedSrv.code,
+          });
+        }
+        upserted++;
+      }
+      return next;
+    });
+    if (upserted > 0) {
+      pushToast({
+        type: 'success',
+        title: `${toPersianDigits(upserted)} تعرفه اختصاصی برای «${insurerName}» بارگذاری شد.`,
+      });
+    }
+    return upserted;
+  };
+
   const upsertTariff = (item: Omit<Tariff, 'id' | 'numericId'> & { id?: string }) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'افزودن یا ویرایش تعرفه فقط برای مدیریت مجاز است.' };
     }
     if (item.amount < 0) {
@@ -1581,7 +1961,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteTariff = (tariffId: string) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'حذف تعرفه فقط برای مدیریت مجاز است.' };
     }
     setTariffs((prev) => prev.filter((t) => t.id !== tariffId));
@@ -1607,7 +1987,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateVisitTypePercent = (visitTypeId: string, discountPercent: number) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'ویرایش درصد تخفیف فقط در اختیار مدیریت است.' };
     }
     const clamped = Math.max(0, Math.min(100, Math.round(discountPercent)));
@@ -1620,7 +2000,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   const upsertProfessionalDiscount = (
     item: Omit<VisitTypeDiscount, 'id'> & { id?: string }
   ) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'ثبت تخفیف حرفه‌ای فقط برای مدیریت مجاز است.' };
     }
     const clamped = Math.max(0, Math.min(100, Math.round(item.discountPercent)));
@@ -1650,7 +2030,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteProfessionalDiscount = (id: string) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'حذف قاعده تخفیف فقط برای مدیریت مجاز است.' };
     }
     setVisitTypeDiscounts((prev) => prev.filter((d) => d.id !== id));
@@ -1677,7 +2057,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const upsertVoidReason = (item: Omit<VoidReason, 'id'> & { id?: string }) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'مدیریت علت‌های ابطال فقط برای مدیریت مجاز است.' };
     }
     if (!item.code.trim() || !item.title.trim()) {
@@ -1706,7 +2086,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleVoidReason = (id: string) => {
-    if (currentUser?.role !== 'manager') return;
+    if (!isManagerRole(currentUser?.role)) return;
     setVoidReasons((prev) =>
       prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r))
     );
@@ -1720,7 +2100,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     branchIds?: string[];
     department?: Department;
   }) => {
-    if (currentUser?.role !== 'manager') {
+    if (!isManagerRole(currentUser?.role)) {
       return { ok: false, error: 'افزودن کاربر فقط در اختیار مدیریت است.' };
     }
     if (!payload.displayName.trim()) {
@@ -1739,7 +2119,8 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
         password: payload.password?.trim() || '123',
         displayName: payload.displayName.trim(),
         role: payload.role,
-        branchIds: payload.branchIds && payload.branchIds.length > 0 ? payload.branchIds : [activeBranchId],
+        branchIds:
+          payload.branchIds && payload.branchIds.length > 0 ? payload.branchIds : [activeBranchId],
         department: payload.department,
         active: true,
       },
@@ -1756,10 +2137,443 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleStaffUser = (id: string) => {
-    if (currentUser?.role !== 'manager') return;
+    if (!isManagerRole(currentUser?.role)) return;
     setUsers((prev) =>
       prev.map((u) => (u.id === id ? { ...u, active: !u.active } : u))
     );
+  };
+
+  // ============================================================
+  // 6-Tab Comprehensive Clinic Accounting Mutations
+  // ============================================================
+
+  const canWriteAccounting =
+    isManagerRole(currentUser?.role) || currentUser?.role === 'accountant';
+
+  const addAccountingTransaction = (
+    tx: Omit<AccountingTransaction, 'id' | 'branchId' | 'createdByUserId' | 'createdByName'>
+  ) => {
+    if (!canWriteAccounting) {
+      return { ok: false, error: 'دسترسی شما در حسابداری فقط خواندنی (مشاهده‌کننده) است.' };
+    }
+    if (!tx.amount || tx.amount <= 0) {
+      return { ok: false, error: 'مبلغ تراکنش باید بزرگ‌تر از صفر باشد.' };
+    }
+    const ym = getShamsiYearMonth(tx.shamsiDate);
+    if (ym && isPeriodClosed(ym, activeBranchId)) {
+      return {
+        ok: false,
+        error: `دوره مالی ${toPersianDigits(ym)} بسته شده است. امکان ثبت سند جدید در این ماه وجود ندارد.`,
+      };
+    }
+    const cleanReceipt = tx.receiptCode.trim();
+    if (
+      cleanReceipt &&
+      accountingTransactions.some(
+        (t) => t.branchId === activeBranchId && t.receiptCode.trim() === cleanReceipt
+      )
+    ) {
+      return {
+        ok: false,
+        error: `شماره پیگیری / رسید «${cleanReceipt}» تکراری است و قبلاً ثبت شده است.`,
+      };
+    }
+
+    const created: AccountingTransaction = {
+      ...tx,
+      id: `at-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      branchId: activeBranchId,
+      amount: Math.round(tx.amount),
+      receiptCode: cleanReceipt || `DOC-${Date.now().toString().slice(-5)}`,
+      createdByUserId: currentUser?.id ?? 'u-accountant',
+      createdByName: currentUser?.displayName ?? 'حسابدار',
+    };
+    setAccountingTransactions((prev) => [created, ...prev]);
+    pushAuditLog(
+      tx.kind === 'income' ? 'ثبت ورودی' : 'ثبت مخارج',
+      tx.kind === 'income' ? 'ورودی' : 'مخارج',
+      created.receiptCode,
+      `${tx.description || 'سند جدید'} — ${formatToman(created.amount)} تومان`
+    );
+    pushToast({
+      type: 'success',
+      title: tx.kind === 'income' ? 'سند ورودی با موفقیت ثبت شد.' : 'سند مخارج با موفقیت ثبت شد.',
+    });
+    return { ok: true };
+  };
+
+  const updateAccountingTransaction = (id: string, patch: Partial<AccountingTransaction>) => {
+    if (!canWriteAccounting) {
+      return { ok: false, error: 'دسترسی شما فقط خواندنی است.' };
+    }
+    const target = accountingTransactions.find((t) => t.id === id);
+    if (!target) return { ok: false, error: 'تراکنش یافت نشد.' };
+    const ym = getShamsiYearMonth(patch.shamsiDate || target.shamsiDate);
+    if (ym && isPeriodClosed(ym, target.branchId)) {
+      return {
+        ok: false,
+        error: `دوره مالی ${toPersianDigits(ym)} قفل شده و قابل ویرایش نیست.`,
+      };
+    }
+    setAccountingTransactions((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...patch, id: t.id } : t))
+    );
+    pushAuditLog(
+      'ویرایش سند',
+      target.kind === 'income' ? 'ورودی' : 'مخارج',
+      target.receiptCode,
+      `به‌روزرسانی توضیحات/دسته‌بندی سند ${target.receiptCode}`
+    );
+    pushToast({ type: 'success', title: 'تغییرات سند ذخیره شد.' });
+    return { ok: true };
+  };
+
+  const requestOrExecuteDeleteTransaction = (id: string, reason: string) => {
+    if (!canWriteAccounting) {
+      return { ok: false, error: 'دسترسی شما فقط خواندنی است.' };
+    }
+    const target = accountingTransactions.find((t) => t.id === id);
+    if (!target) return { ok: false, error: 'سند یافت نشد.' };
+    const ym = getShamsiYearMonth(target.shamsiDate);
+    if (ym && isPeriodClosed(ym, target.branchId)) {
+      return {
+        ok: false,
+        error: `دوره مالی ${toPersianDigits(ym)} بسته شده است و امکان حذف وجود ندارد.`,
+      };
+    }
+
+    if (isManagerRole(currentUser?.role)) {
+      setAccountingTransactions((prev) => prev.filter((t) => t.id !== id));
+      pushAuditLog(
+        'حذف مستقیم سند',
+        target.kind === 'income' ? 'ورودی' : 'مخارج',
+        target.receiptCode,
+        `حذف سند به مبلغ ${formatToman(target.amount)} تومان (${reason || 'تأیید مدیریت'})`
+      );
+      pushToast({ type: 'warning', title: `سند ${target.receiptCode} حذف شد.` });
+      return { ok: true, mode: 'deleted' as const };
+    }
+
+    // Accountant CANNOT hard-delete; must submit a Delete Request to Superadmin!
+    if (!reason.trim()) {
+      return { ok: false, error: 'لطفاً علت درخواست حذف را برای بررسی مدیر کل وارد کنید.' };
+    }
+    setAccountingTransactions((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              deleteRequestedBy: currentUser?.displayName || 'حسابدار',
+              deleteRequestReason: reason.trim(),
+              deleteRequestedAt: `${CURRENT_SHAMSI_DATE} · ${CURRENT_SHAMSI_TIME}`,
+            }
+          : t
+      )
+    );
+    pushAuditLog(
+      'درخواست حذف',
+      target.kind === 'income' ? 'ورودی' : 'مخارج',
+      target.receiptCode,
+      `ارسال درخواست حذف به مدیر کل — علت: ${reason.trim()}`
+    );
+    pushNotification({
+      title: 'درخواست حذف سند حسابداری',
+      message: `${currentUser?.displayName} درخواست حذف سند ${target.receiptCode} (${formatToman(target.amount)} تومان) را ثبت کرد.`,
+      category: 'finance',
+      href: '/accounting',
+    });
+    pushToast({
+      type: 'info',
+      title: 'درخواست حذف برای مدیر کل ارسال شد.',
+      message: 'حذف نهایی فقط پس از تأیید مدیر کل در تب «بستن دوره و لاگ تغییرات» انجام می‌شود.',
+    });
+    return { ok: true, mode: 'requested' as const };
+  };
+
+  const resolveDeleteRequest = (id: string, approve: boolean) => {
+    if (!isManagerRole(currentUser?.role)) {
+      return { ok: false, error: 'تأیید یا رد درخواست حذف فقط در اختیار مدیر کل است.' };
+    }
+    const target = accountingTransactions.find((t) => t.id === id);
+    if (!target) return { ok: false, error: 'سند یافت نشد.' };
+
+    if (approve) {
+      setAccountingTransactions((prev) => prev.filter((t) => t.id !== id));
+      pushAuditLog(
+        'تأیید و حذف نهایی سند',
+        target.kind === 'income' ? 'ورودی' : 'مخارج',
+        target.receiptCode,
+        `تأیید درخواست حذف ${target.deleteRequestedBy || 'حسابدار'} — مبلغ ${formatToman(target.amount)} تومان`
+      );
+      pushToast({ type: 'warning', title: `درخواست حذف تأیید و سند ${target.receiptCode} حذف شد.` });
+    } else {
+      setAccountingTransactions((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                deleteRequestedBy: undefined,
+                deleteRequestReason: undefined,
+                deleteRequestedAt: undefined,
+              }
+            : t
+        )
+      );
+      pushAuditLog(
+        'رد درخواست حذف',
+        target.kind === 'income' ? 'ورودی' : 'مخارج',
+        target.receiptCode,
+        `رد درخواست حذف سند ${target.receiptCode} توسط مدیریت`
+      );
+      pushToast({ type: 'info', title: `درخواست حذف سند ${target.receiptCode} رد شد.` });
+    }
+    return { ok: true };
+  };
+
+  const importBankStatementRows = (rows: BankStatementImportRow[]) => {
+    if (!canWriteAccounting) {
+      return {
+        ok: false,
+        importedCount: 0,
+        skippedDuplicates: 0,
+        error: 'دسترسی شما فقط خواندنی است.',
+      };
+    }
+    const existingCodes = new Set(
+      accountingTransactions
+        .filter((t) => t.branchId === activeBranchId)
+        .map((t) => t.receiptCode.trim())
+    );
+    const created: AccountingTransaction[] = [];
+    let skippedDuplicates = 0;
+
+    rows.forEach((row, idx) => {
+      const code = row.receiptCode.trim() || `BNK-${Date.now()}-${idx}`;
+      if (existingCodes.has(code)) {
+        skippedDuplicates++;
+        return;
+      }
+      const ym = getShamsiYearMonth(row.shamsiDate);
+      if (ym && isPeriodClosed(ym, activeBranchId)) {
+        skippedDuplicates++;
+        return;
+      }
+      existingCodes.add(code);
+
+      if (row.credit > 0) {
+        created.push({
+          id: `at-bnk-in-${Date.now()}-${idx}`,
+          branchId: activeBranchId,
+          kind: 'income',
+          shamsiDate: row.shamsiDate || CURRENT_SHAMSI_DATE,
+          shamsiTime: row.shamsiTime || '12:00',
+          amount: Math.round(row.credit),
+          incomeSource: (row.categoryOrSource as AccountingTransaction['incomeSource']) || 'other',
+          paymentMethod: 'transfer',
+          account: row.account || 'shahr_joint',
+          receiptCode: code,
+          description: row.description || 'ایمپورت خودکار بستانکار پرینت بانکی',
+          createdByUserId: currentUser?.id ?? 'u-accountant',
+          createdByName: currentUser?.displayName ?? 'حسابدار',
+        });
+      } else if (row.debit > 0) {
+        created.push({
+          id: `at-bnk-ex-${Date.now()}-${idx}`,
+          branchId: activeBranchId,
+          kind: 'expense',
+          shamsiDate: row.shamsiDate || CURRENT_SHAMSI_DATE,
+          shamsiTime: row.shamsiTime || '12:00',
+          amount: Math.round(row.debit),
+          expenseCategory: row.categoryOrSource || 'مواد مصرفی',
+          unit: 'admin',
+          vendorName: 'برداشت بانکی (نیاز به تکمیل)',
+          paymentMethod: 'transfer',
+          account: row.account || 'shahr_joint',
+          receiptCode: code,
+          paymentStatus: 'paid',
+          paidAmount: Math.round(row.debit),
+          description: row.description || 'ایمپورت خودکار بدهکار پرینت بانکی',
+          createdByUserId: currentUser?.id ?? 'u-accountant',
+          createdByName: currentUser?.displayName ?? 'حسابدار',
+        });
+      }
+    });
+
+    if (created.length > 0) {
+      setAccountingTransactions((prev) => [...created, ...prev]);
+      pushAuditLog(
+        'ایمپورت اکسل بانکی',
+        'دسته اسناد بانکی',
+        `${toPersianDigits(created.length)} ردیف`,
+        `ورود خودکار ${toPersianDigits(created.filter((c) => c.kind === 'income').length)} ورودی و ${toPersianDigits(created.filter((c) => c.kind === 'expense').length)} مخارج از پرینت بانکی`
+      );
+      pushToast({
+        type: 'success',
+        title: `${toPersianDigits(created.length)} ردیف پرینت بانکی تفکیک و ثبت شد.`,
+        message:
+          skippedDuplicates > 0
+            ? `${toPersianDigits(skippedDuplicates)} ردیف تکراری یا متعلق به دوره بسته رد شد.`
+            : 'بستانکارها به ورودی‌ها و بدهکارها به مخارج منتقل شدند.',
+      });
+    }
+    return { ok: true, importedCount: created.length, skippedDuplicates };
+  };
+
+  const addExpenseCategory = (name: string) => {
+    if (!isManagerRole(currentUser?.role)) {
+      return { ok: false, error: 'افزودن دسته‌بندی جدید مخارج فقط برای مدیر کل مجاز است.' };
+    }
+    const clean = name.trim();
+    if (!clean) return { ok: false, error: 'نام دسته‌بندی را وارد کنید.' };
+    if (expenseCategories.includes(clean)) {
+      return { ok: false, error: 'این دسته‌بندی قبلاً وجود دارد.' };
+    }
+    setExpenseCategories((prev) => [...prev, clean]);
+    pushAuditLog('افزودن دسته هزینه', 'دسته‌بندی مخارج', clean, `ایجاد دسته سفارشی «${clean}»`);
+    pushToast({ type: 'success', title: `دسته هزینه «${clean}» اضافه شد.` });
+    return { ok: true };
+  };
+
+  const upsertPartnerShare = (partnerId: string, percent: number, effectiveFrom: string) => {
+    if (!isManagerRole(currentUser?.role)) {
+      return { ok: false, error: 'تغییر درصد سهام شرکا فقط در اختیار مدیر کل است.' };
+    }
+    const cleanDate = toEnglishDigits(effectiveFrom).trim();
+    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(cleanDate)) {
+      return { ok: false, error: 'تاریخ شروع اعتبار باید با فرمت YYYY/MM/DD باشد (مثلاً 1406/01/01).' };
+    }
+    const clamped = Math.max(0, Math.min(100, Number(percent)));
+    setPartnerShares((prev) => {
+      const existing = prev.find(
+        (s) => s.partnerId === partnerId && s.effectiveFrom === cleanDate
+      );
+      if (existing) {
+        return prev.map((s) => (s.id === existing.id ? { ...s, percent: clamped } : s));
+      }
+      return [
+        ...prev,
+        {
+          id: `ps-${Date.now()}`,
+          partnerId,
+          percent: clamped,
+          effectiveFrom: cleanDate,
+        },
+      ];
+    });
+    const pName = partners.find((p) => p.id === partnerId)?.name || partnerId;
+    pushAuditLog(
+      'ثبت تاریخچه درصد سهم شریک',
+      'سهام شرکا',
+      pName,
+      `درصد جدید ${toPersianDigits(clamped)}٪ با تاریخ اعتبار از ${toPersianDigits(cleanDate)} (بدون تغییر سال‌های قبل)`
+    );
+    pushToast({
+      type: 'success',
+      title: `سهم ${pName} از تاریخ ${toPersianDigits(cleanDate)} به ${toPersianDigits(clamped)}٪ ثبت شد.`,
+    });
+    return { ok: true };
+  };
+
+  const addPartnerPayout = (payout: Omit<PartnerPayout, 'id'>) => {
+    if (!canWriteAccounting) {
+      return { ok: false, error: 'دسترسی شما فقط خواندنی است.' };
+    }
+    if (payout.amount <= 0) {
+      return { ok: false, error: 'مبلغ پرداختی باید بزرگ‌تر از صفر باشد.' };
+    }
+    const created: PartnerPayout = {
+      ...payout,
+      id: `pp-${Date.now()}`,
+      amount: Math.round(payout.amount),
+    };
+    setPartnerPayouts((prev) => [created, ...prev]);
+    const pName = partners.find((p) => p.id === payout.partnerId)?.name || payout.partnerId;
+    pushAuditLog(
+      'پرداخت سود شریک',
+      'تسویه شرکا',
+      pName,
+      `پرداخت ${formatToman(created.amount)} تومان بابت سال مالی ${toPersianDigits(payout.fiscalYear)}`
+    );
+    pushToast({ type: 'success', title: `پرداخت سود ${pName} ثبت شد.` });
+    return { ok: true };
+  };
+
+  const upsertInsuranceClaim = (
+    claim: Omit<InsuranceClaimRecord, 'id' | 'branchId'> & { id?: string }
+  ) => {
+    if (!canWriteAccounting && currentUser?.role !== 'insurance_officer') {
+      return { ok: false, error: 'مجوز ثبت یا ویرایش پرونده مطالبات بیمه ندارید.' };
+    }
+    if (!claim.insurerName.trim() || !claim.invoiceNumber.trim()) {
+      return { ok: false, error: 'نام شرکت بیمه و شماره فاکتور الزامی هستند.' };
+    }
+    if (claim.id) {
+      setInsuranceClaims((prev) =>
+        prev.map((c) => (c.id === claim.id ? { ...c, ...claim, id: c.id } : c))
+      );
+      pushAuditLog(
+        'به‌روزرسانی سند بیمه',
+        'مطالبات بیمه',
+        claim.invoiceNumber,
+        `${claim.insurerName} — دریافتی: ${formatToman(claim.receivedAmount)} تومان`
+      );
+      pushToast({ type: 'success', title: `سند بیمه ${claim.invoiceNumber} به‌روزرسانی شد.` });
+      return { ok: true };
+    }
+    const created: InsuranceClaimRecord = {
+      ...claim,
+      id: `clm-${Date.now()}`,
+      branchId: activeBranchId,
+    };
+    setInsuranceClaims((prev) => [created, ...prev]);
+    pushAuditLog(
+      'ثبت فاکتور ارسالی بیمه',
+      'مطالبات بیمه',
+      created.invoiceNumber,
+      `${created.insurerName} (ماه ${toPersianDigits(created.billMonth)}/${toPersianDigits(created.billYear)}) — مبلغ ${formatToman(created.submittedAmount)} تومان`
+    );
+    pushToast({ type: 'success', title: `صورت‌حساب بیمه ${created.invoiceNumber} ثبت شد.` });
+    return { ok: true };
+  };
+
+  const toggleClosePeriod = (yearMonth: string, note?: string) => {
+    if (!isManagerRole(currentUser?.role)) {
+      return { ok: false, error: 'بستن یا باز کردن دوره مالی فقط در اختیار مدیر کل است.' };
+    }
+    const existing = closedPeriods.find(
+      (cp) => cp.branchId === activeBranchId && cp.yearMonth === yearMonth
+    );
+    if (existing) {
+      setClosedPeriods((prev) => prev.filter((cp) => cp.id !== existing.id));
+      pushAuditLog(
+        'باز کردن دوره مالی',
+        'دوره ماهانه',
+        yearMonth,
+        `بازگشایی قفل دوره ${toPersianDigits(yearMonth)} توسط مدیر کل`
+      );
+      pushToast({ type: 'info', title: `دوره مالی ${toPersianDigits(yearMonth)} بازگشایی شد.` });
+      return { ok: true };
+    }
+    const created: ClosedAccountingPeriod = {
+      id: `cp-${Date.now()}`,
+      branchId: activeBranchId,
+      yearMonth,
+      closedBy: currentUser?.displayName || 'مدیر کل',
+      closedAt: `${CURRENT_SHAMSI_DATE} · ${CURRENT_SHAMSI_TIME}`,
+      note: note?.trim() || 'بستن دوره پس از تطبیق اسناد',
+    };
+    setClosedPeriods((prev) => [created, ...prev]);
+    pushAuditLog(
+      'بستن دوره مالی',
+      'دوره ماهانه',
+      yearMonth,
+      `قفل کردن کامل دوره ${toPersianDigits(yearMonth)} — ${created.note}`
+    );
+    pushToast({
+      type: 'success',
+      title: `دوره مالی ${toPersianDigits(yearMonth)} با موفقیت بسته و قفل شد.`,
+    });
+    return { ok: true };
   };
 
   const value: ClinicContextValue = {
@@ -1807,6 +2621,15 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     warehouseItems,
     stockMovements,
 
+    accountingTransactions,
+    expenseCategories,
+    partners,
+    partnerShares,
+    partnerPayouts,
+    insuranceClaims,
+    closedPeriods,
+    accountingAuditLogs,
+
     notifications,
     toasts,
     markNotificationRead,
@@ -1819,6 +2642,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     getPatientLoan,
     getVisitPayments,
     inquireInsuranceByNationalId,
+    isPeriodClosed,
 
     addPatient,
     updatePatient,
@@ -1830,6 +2654,8 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     promotePlanToCompleted,
     addCompletedDentalService,
     toggleDentalServiceFlag,
+    markDentalServiceSentToInsurance,
+    advanceLabStage,
     addFollowUp,
     updateFollowUpResult,
     deductPasteurLoan,
@@ -1842,6 +2668,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
 
     addService,
     importEmergencyServicesBulk,
+    importInsurerTariffsBulk,
     upsertTariff,
     deleteTariff,
     upsertInsuranceCompany,
@@ -1856,6 +2683,17 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
 
     addWarehouseItem,
     recordStockMovement,
+
+    addAccountingTransaction,
+    updateAccountingTransaction,
+    requestOrExecuteDeleteTransaction,
+    resolveDeleteRequest,
+    importBankStatementRows,
+    addExpenseCategory,
+    upsertPartnerShare,
+    addPartnerPayout,
+    upsertInsuranceClaim,
+    toggleClosePeriod,
   };
 
   return <ClinicContext.Provider value={value}>{children}</ClinicContext.Provider>;

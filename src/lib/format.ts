@@ -1,7 +1,14 @@
 import type {
+  AccountingAccount,
+  AccountingIncomeSource,
+  AccountingPayMethod,
   Department,
   DischargeType,
   EmergencyCategory,
+  ExpensePaymentStatus,
+  ExpenseUnit,
+  InsuranceClaimStatus,
+  LabStage,
   MedicalConditionKey,
   Patient,
   PaymentMethod,
@@ -17,6 +24,9 @@ import type {
 export const CURRENT_SHAMSI_DATE = '1405/09/14';
 export const CURRENT_SHAMSI_TIME = '14:42';
 export const CURRENT_SHAMSI_YEAR = 1405;
+export const CURRENCY_UNIT = 'تومان';
+export const CLINIC_DISPLAY_NAME = 'درمانگاه شبانه‌روزی پاستور';
+export const CLINIC_DOMAIN = 'clinic.pasteur.plus';
 
 const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
 
@@ -31,7 +41,7 @@ export function toEnglishDigits(value: string): string {
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
 }
 
-export function formatRials(amount: number): string {
+export function formatToman(amount: number): string {
   const safe = Math.round(Number.isFinite(amount) ? amount : 0);
   const absFormatted = Math.abs(safe)
     .toString()
@@ -39,6 +49,9 @@ export function formatRials(amount: number): string {
   const signed = safe < 0 ? `-${absFormatted}` : absFormatted;
   return toPersianDigits(signed);
 }
+
+/** Backward-compatible alias unified on Toman formatting */
+export const formatRials = formatToman;
 
 export function parseShamsiComparable(dateStr?: string): number | null {
   if (!dateStr) return null;
@@ -49,6 +62,27 @@ export function parseShamsiComparable(dateStr?: string): number | null {
   const month = Number(match[2]);
   const day = Number(match[3]);
   return year * 10000 + month * 100 + day;
+}
+
+export function getShamsiYearMonth(dateStr?: string): string {
+  if (!dateStr) return '';
+  const normalized = toEnglishDigits(dateStr).trim();
+  const match = normalized.match(/^(\d{4})\/(\d{1,2})/);
+  if (!match) return '';
+  return `${match[1]}/${match[2].padStart(2, '0')}`;
+}
+
+export function shamsiDaysBetween(fromDate?: string, toDate: string = CURRENT_SHAMSI_DATE): number {
+  const a = parseShamsiComparable(fromDate);
+  const b = parseShamsiComparable(toDate);
+  if (a === null || b === null) return 0;
+  const ya = Math.floor(a / 10000);
+  const ma = Math.floor((a % 10000) / 100);
+  const da = a % 100;
+  const yb = Math.floor(b / 10000);
+  const mb = Math.floor((b % 10000) / 100);
+  const db = b % 100;
+  return (yb - ya) * 365 + (mb - ma) * 30 + (db - da);
 }
 
 export function isCoverageExpired(
@@ -111,6 +145,50 @@ export function getNextFileNumber(
   return String(next);
 }
 
+export function isManagerRole(role?: StaffRole | null): boolean {
+  return role === 'superadmin' || role === 'manager';
+}
+
+export function getDefaultRouteForRole(role: StaffRole): string {
+  if (role === 'dentist' || role === 'specialist_dentist' || role === 'physician' || role === 'specialist_physician') {
+    return '/provider-dashboard';
+  }
+  if (role === 'accountant' || role === 'account_viewer') {
+    return '/accounting';
+  }
+  if (role === 'insurance_officer') {
+    return '/dental';
+  }
+  return '/workspace';
+}
+
+export function downloadCsvWithBom(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number>>
+): void {
+  if (typeof window === 'undefined') return;
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join(
+    '\r\n'
+  );
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export const DEPARTMENT_LABELS: Record<Department, string> = {
   dental: 'دندانپزشکی',
   emergency: 'اورژانس',
@@ -119,20 +197,23 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 };
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
+  superadmin: 'مدیر کل',
+  manager: 'مدیر کل',
   reception: 'پذیرش',
-  manager: 'مدیریت',
   accountant: 'حسابدار',
+  account_viewer: 'مشاهده‌کننده حساب',
+  insurance_officer: 'مسئول بیمه',
   dentist: 'دندانپزشک',
   specialist_dentist: 'دندانپزشک متخصص',
-  physician: 'پزشک عمومی / اورژانس',
+  physician: 'پزشک اورژانس',
   specialist_physician: 'پزشک متخصص',
   nurse: 'پرستار',
 };
 
 export const SHIFT_LABELS: Record<ShiftType, string> = {
-  morning: 'شیفت صبح (۰۸ تا ۱۴)',
-  evening: 'شیفت عصر (۱۴ تا ۲۱)',
-  night: 'شیفت شب (۲۱ تا ۰۸)',
+  morning: 'شیفت صبح (۰۸:۰۰ تا ۱۴:۰۰)',
+  evening: 'شیفت عصر (۱۴:۰۰ تا ۲۰:۰۰)',
+  night: 'شیفت شب (۲۰:۰۰ تا ۰۸:۰۰)',
 };
 
 export const DISCHARGE_LABELS: Record<DischargeType, string> = {
@@ -152,6 +233,13 @@ export const WAREHOUSE_LABELS: Record<WarehouseType, string> = {
   emergency: 'انبار اورژانس',
 };
 
+export const LAB_STAGE_LABELS: Record<LabStage, string> = {
+  molded: 'قالب‌گیری‌شده',
+  sent_to_lab: 'ارسال‌شده به لابراتوار',
+  returned_to_clinic: 'بازگشت به کلینیک',
+  delivered: 'تحویل داده‌شده به بیمار',
+};
+
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   pasteur_plus: 'پاستور پلاس (وام)',
   cash: 'نقد',
@@ -162,6 +250,72 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   credit: 'نسیه',
   refund: 'عودت وجه',
 };
+
+export const INCOME_SOURCE_LABELS: Record<AccountingIncomeSource, string> = {
+  pasteur_plus: 'پاستور پلاس',
+  emergency: 'اورژانس',
+  dental: 'دندانپزشکی',
+  beauty: 'زیبایی و لیزر',
+  insurance: 'بیمه طرف قرارداد',
+  equipment_rent: 'اجاره تجهیزات',
+  partner_deposit: 'واریز شخصی شرکا',
+  other: 'سایر درآمدها',
+};
+
+export const ACCOUNTING_METHOD_LABELS: Record<AccountingPayMethod, string> = {
+  cash: 'نقدی',
+  pos: 'کارت‌خوان',
+  transfer: 'انتقال بانکی',
+  online: 'پرداخت آنلاین',
+  insurance: 'واریزی بیمه',
+  check: 'چک',
+};
+
+export const ACCOUNTING_ACCOUNT_LABELS: Record<AccountingAccount, string> = {
+  cash_box: 'صندوق نقدی',
+  shahr: 'بانک شهر',
+  shahr_joint: 'بانک شهر مشترک',
+  refah: 'بانک رفاه',
+  refah_joint: 'بانک رفاه مشترک',
+  melli_joint: 'بانک ملی مشترک',
+  check_box: 'صندوق چک',
+  sepah: 'بانک سپه',
+};
+
+export const EXPENSE_UNIT_LABELS: Record<ExpenseUnit, string> = {
+  emergency: 'اورژانس',
+  dental: 'دندانپزشکی',
+  beauty: 'زیبایی',
+  admin: 'اداری و عمومی',
+};
+
+export const EXPENSE_STATUS_LABELS: Record<ExpensePaymentStatus, string> = {
+  paid: 'پرداخت‌شده',
+  unpaid: 'بدهکار (پرداخت‌نشده)',
+  partial: 'پرداخت جزئی',
+};
+
+export const CLAIM_STATUS_LABELS: Record<InsuranceClaimStatus, string> = {
+  ready: 'آماده ارسال',
+  submitted: 'ارسال‌شده',
+  under_review: 'در حال بررسی',
+  approved: 'تأییدشده',
+  partial_paid: 'پرداخت جزئی',
+  settled: 'تسویه‌شده',
+  rejected: 'ردشده',
+};
+
+export const DEFAULT_EXPENSE_CATEGORIES: string[] = [
+  'حقوق و دستمزد',
+  'حق بیمه دندانپزشکی',
+  'مواد مصرفی',
+  'تجهیزات پزشکی',
+  'اجاره محل',
+  'قبوض و انرژی',
+  'تعمیرات و نگهداری',
+  'تبلیغات و بازاریابی',
+  'شخصی شرکا',
+];
 
 export const REFERRAL_SOURCES: ReferralSource[] = [
   'آشنایان',

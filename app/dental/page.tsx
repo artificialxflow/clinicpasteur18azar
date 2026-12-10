@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
@@ -15,13 +16,16 @@ import {
   Printer,
   Save,
   Search,
+  Send,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserPlus,
   Wallet,
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { InsuranceRulesAlert } from '@/components/InsuranceRulesAlert';
 import { OdontogramChart } from '@/components/OdontogramChart';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { useClinic } from '@/src/context/ClinicContext';
@@ -31,19 +35,26 @@ import {
   CURRENT_SHAMSI_TIME,
   DISCHARGE_LABELS,
   HIGH_RISK_CONDITIONS,
+  LAB_STAGE_LABELS,
   MEDICAL_CONDITION_LABELS,
   PAYMENT_METHOD_LABELS,
   REFERRAL_SOURCES,
+  SHIFT_LABELS,
   TOOTH_CONDITION_LABELS,
   TOOTH_SURFACE_LABELS,
   calculateAgeFromShamsi,
   formatRials,
   getNextFileNumber,
   isCoverageExpired,
+  isManagerRole,
   toEnglishDigits,
   toPersianDigits,
 } from '@/src/lib/format';
-import { recalculateAllLines, resolveTariffAmount } from '@/src/lib/billing';
+import {
+  calculateSupplementaryShare,
+  recalculateAllLines,
+  resolveTariffAmount,
+} from '@/src/lib/billing';
 import type {
   DentalPaymentModel,
   DischargeType,
@@ -51,6 +62,7 @@ import type {
   PatientRelation,
   PaymentMethod,
   ReferralSource,
+  ShiftType,
   ToothCondition,
   ToothQuadrant,
   ToothSurface,
@@ -84,6 +96,7 @@ const DENTAL_PAY_METHODS: PaymentMethod[] = [
 export default function DentalModulePage() {
   const router = useRouter();
   const {
+    currentUser,
     activeBranch,
     activeBranchId,
     patients,
@@ -111,6 +124,7 @@ export default function DentalModulePage() {
     promotePlanToCompleted,
     addCompletedDentalService,
     toggleDentalServiceFlag,
+    markDentalServiceSentToInsurance,
     addFollowUp,
     updateFollowUpResult,
     createVisit,
@@ -178,14 +192,13 @@ export default function DentalModulePage() {
   const [cdServiceId, setCdServiceId] = useState(dentalServices[1]?.id ?? 'srv-dn-2');
   const [cdDentist, setCdDentist] = useState(dentalPhysicians[0]?.name ?? 'دکتر نگار شریفی');
   const [cdAssistant, setCdAssistant] = useState('سارا عباسی');
+  const [cdShift, setCdShift] = useState<ShiftType>('evening');
   const [cdSessions, setCdSessions] = useState('1');
-  const [cdConsumablesCost, setCdConsumablesCost] = useState('1800000');
   const [cdWarehouseItemId, setCdWarehouseItemId] = useState('');
   const [cdRadiography, setCdRadiography] = useState(false);
   const [cdHasLab, setCdHasLab] = useState(false);
   const [cdLabNote, setCdLabNote] = useState('');
   const [cdBookletPage, setCdBookletPage] = useState('۱۴');
-  const [cdReceived, setCdReceived] = useState('0');
   const [cdNotes, setCdNotes] = useState('');
 
   // Finance & Pasteur Plus Checkout State
@@ -194,7 +207,8 @@ export default function DentalModulePage() {
   >([{ id: 'dl-init-1', serviceId: 'srv-dn-2', qty: 1 }]);
   const [checkoutVisitTypeId, setCheckoutVisitTypeId] = useState('vt-normal');
   const [checkoutInsurer, setCheckoutInsurer] = useState('آزاد');
-  const [checkoutSupShare, setCheckoutSupShare] = useState('0');
+  const [selectedSupSlotIdx, setSelectedSupSlotIdx] = useState<-1 | 0 | 1>(0);
+  const [dentistDiscountPct, setDentistDiscountPct] = useState<number>(50);
   const [checkoutPayments, setCheckoutPayments] = useState<
     Array<{
       id: string;
@@ -312,22 +326,31 @@ export default function DentalModulePage() {
     visitTypeDiscounts
   );
 
-  const supShareNum = Math.max(
-    0,
-    parseInt(toEnglishDigits(checkoutSupShare).replace(/[^\d]/g, ''), 10) || 0
-  );
+  const activeSupSlot =
+    selectedPatient && (selectedSupSlotIdx === 0 || selectedSupSlotIdx === 1)
+      ? selectedPatient.supplementaryInsurances[selectedSupSlotIdx]
+      : undefined;
+  const rawPatientBeforeSup = calculatedLines.reduce((sum, l) => sum + l.patientShare, 0);
+  const supCalc = calculateSupplementaryShare(rawPatientBeforeSup, activeSupSlot);
+  const supShareNum = supCalc.coveredBySupplementary;
   const totalOrgShare =
     calculatedLines.reduce((sum, l) => sum + l.orgShare, 0) + supShareNum;
   const totalDiscount = calculatedLines.reduce((sum, l) => sum + l.discountAmount, 0);
-  const totalPatientPayable = Math.max(
-    0,
-    calculatedLines.reduce((sum, l) => sum + l.patientShare, 0) - supShareNum
-  );
+  const clampedDentistDiscountPct = Math.max(0, Math.min(100, dentistDiscountPct));
+  const clinicDiscountPct = 100 - clampedDentistDiscountPct;
+  const dentistDiscountAmount = Math.round((totalDiscount * clampedDentistDiscountPct) / 100);
+  const clinicDiscountAmount = Math.max(0, totalDiscount - dentistDiscountAmount);
+  const totalPatientPayable = Math.max(0, rawPatientBeforeSup - supShareNum);
   const totalEnteredPayments = checkoutPayments.reduce(
     (sum, p) => (p.method === 'refund' ? sum - p.amount : sum + p.amount),
     0
   );
   const remainingToSettle = Math.max(0, totalPatientPayable - totalEnteredPayments);
+
+  const canMarkInsurance =
+    currentUser?.role === 'insurance_officer' || isManagerRole(currentUser?.role);
+  const selectedCdWarehouseItem = dentalWarehouseItems.find((w) => w.id === cdWarehouseItemId);
+  const paRadiographFee = resolveTariffAmount('srv-dn-pa', 'آزاد', tariffs) || 180_000;
 
   const selectedToothCode = `${selectedQuadrant}-${selectedPosition}`;
 
@@ -393,12 +416,11 @@ export default function DentalModulePage() {
       coverage && !coverageExpired ? coverage.insurerName : 'آزاد',
       tariffs
     );
-    const recvAmt = parseInt(toEnglishDigits(cdReceived).replace(/[^\d]/g, ''), 10) || 0;
-    const consAmt = parseInt(toEnglishDigits(cdConsumablesCost).replace(/[^\d]/g, ''), 10) || 0;
     addCompletedDentalService(
       {
         patientId: selectedPatient.id,
         date: CURRENT_SHAMSI_DATE,
+        shift: cdShift,
         systemLogged: true,
         dentistName: cdDentist,
         assistantName: cdAssistant,
@@ -408,7 +430,7 @@ export default function DentalModulePage() {
         sessionsCount: Math.max(1, parseInt(toEnglishDigits(cdSessions), 10) || 1),
         tariffAmount: tariffAmt,
         dentistFee: Math.round(tariffAmt * 0.45),
-        consumablesCost: consAmt,
+        consumablesCost: 0,
         radiography: cdRadiography,
         hasLaboratory: cdHasLab,
         laboratoryNote: cdLabNote,
@@ -418,8 +440,8 @@ export default function DentalModulePage() {
         bookletPage: cdBookletPage || '—',
         prescriptionDate: CURRENT_SHAMSI_DATE,
         insuranceRegistered: Boolean(coverage && coverage.insurerName !== 'آزاد'),
-        receivedAmount: recvAmt,
-        debtAmount: Math.max(0, tariffAmt - recvAmt),
+        receivedAmount: 0,
+        debtAmount: tariffAmt,
         notes: cdNotes,
       },
       cdWarehouseItemId || undefined
@@ -444,7 +466,7 @@ export default function DentalModulePage() {
         .reduce((s, p) => s + p.amount, 0);
       if (amt + alreadyAllocated > loanRemaining) {
         setCheckoutError(
-          `مبلغ انتخاب‌شده از مانده وام پاستور پلاس (${formatRials(loanRemaining)} ریال) بیشتر است.`
+          `مبلغ انتخاب‌شده از مانده وام پاستور پلاس (${formatRials(loanRemaining)} تومان) بیشتر است.`
         );
         return;
       }
@@ -471,15 +493,35 @@ export default function DentalModulePage() {
   const handleFinalizeDentalVisit = (dischargeType: DischargeType) => {
     if (!selectedPatient) return;
     setCheckoutError(null);
+    if (activeSupSlot && activeSupSlot.insurerName !== 'ندارد' && supCalc.isCeilingExhausted) {
+      setCheckoutError(
+        `سقف تعهد بیمه تکمیلی «${activeSupSlot.insurerName}» برای این بیمار به پایان رسیده است. لطفاً بیمه تکمیلی دوم یا حالت «بدون بیمه تکمیلی» را انتخاب کنید.`
+      );
+      return;
+    }
     const res = createVisit({
       branchId: activeBranchId,
+      shift: cdShift,
       patientId: selectedPatient.id,
       department: 'dental',
       physicianName: planDentist,
       visitTypeId: checkoutVisitTypeId,
       insurerName: checkoutInsurer,
-      supplementaryInsurer: selectedPatient.supplementaryInsurances[0]?.insurerName,
+      supplementaryInsurer:
+        activeSupSlot && activeSupSlot.insurerName !== 'ندارد'
+          ? activeSupSlot.insurerName
+          : undefined,
       supplementaryShare: supShareNum,
+      supplementarySlotIndex:
+        (selectedSupSlotIdx === 0 || selectedSupSlotIdx === 1) &&
+        activeSupSlot &&
+        activeSupSlot.insurerName !== 'ندارد'
+          ? selectedSupSlotIdx
+          : undefined,
+      dentistDiscountPercent: totalDiscount > 0 ? clampedDentistDiscountPct : 0,
+      clinicDiscountPercent: totalDiscount > 0 ? clinicDiscountPct : 0,
+      dentistDiscountAmount,
+      clinicDiscountAmount,
       dischargeType,
       shamsiDate: CURRENT_SHAMSI_DATE,
       shamsiTime: CURRENT_SHAMSI_TIME,
@@ -552,19 +594,49 @@ export default function DentalModulePage() {
       title={`بخش دندانپزشکی و کاردکس دیجیتال — ${activeBranch.name}`}
       subtitle="جایگزین یکپارچه نرم‌افزار لبخند شامل پرونده کامل، سوابق پزشکی، چارت دندان ۵سطحی، درمان‌های انجام‌شده، وام پاستور پلاس و فالوآپ"
       action={
-        <button
-          type="button"
-          onClick={() => {
-            setNewFileNumber(getNextFileNumber(patients, 'dental', activeBranchId));
-            setNewModalOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer whitespace-nowrap"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>پرونده دندانپزشکی جدید</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/dental/lab"
+            prefetch
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold whitespace-nowrap"
+          >
+            <FlaskConical className="w-4 h-4" />
+            <span>پیگیری لابراتوار ۳مرحله‌ای</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setNewFileNumber(getNextFileNumber(patients, 'dental', activeBranchId));
+              setNewModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>پرونده دندانپزشکی جدید</span>
+          </button>
+        </div>
       }
     >
+      {currentUser?.role === 'insurance_officer' && (
+        <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-950">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-sky-700 shrink-0" />
+            <span>
+              <strong>میز کار مسئول بیمه:</strong> در تب «۳. درمان‌های انجام‌شده (کاردکس)» می‌توانید ردیف‌های تاییدشده را به‌عنوان <strong>«ارسال به بیمه»</strong> علامت‌گذاری کنید (رنگ آبی آسمانی).
+            </span>
+          </div>
+          {activeTab !== 'completed' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('completed')}
+              className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-bold cursor-pointer"
+            >
+              رفتن به جدول کاردکس بیمه
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Top Patient Picker Bar (Search by Labkhand File #, National ID, or Mobile) */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
@@ -666,20 +738,20 @@ export default function DentalModulePage() {
             <div className="px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
               <div className="text-[11px] text-emerald-700">وام پاستور پلاس</div>
               <div className="font-bold text-emerald-900 tabular-nums mt-0.5">
-                {formatRials(loanRemaining)} <span className="text-[10px] font-normal">ریال</span>
+                {formatRials(loanRemaining)} <span className="text-[10px] font-normal">تومان</span>
               </div>
             </div>
             <div className="px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200/80">
               <div className="text-[11px] text-amber-800">بدهی / نسیه باز</div>
               <div className="font-bold text-amber-900 tabular-nums mt-0.5">
-                {formatRials(openDebt)} <span className="text-[10px] font-normal">ریال</span>
+                {formatRials(openDebt)} <span className="text-[10px] font-normal">تومان</span>
               </div>
             </div>
             <div className="px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/80">
               <div className="text-[11px] text-indigo-700">تخمین طرح درمان</div>
               <div className="font-bold text-indigo-900 tabular-nums mt-0.5">
                 {formatRials(plannedEstimatedTotal)}{' '}
-                <span className="text-[10px] font-normal">ریال</span>
+                <span className="text-[10px] font-normal">تومان</span>
               </div>
             </div>
           </div>
@@ -1115,87 +1187,148 @@ export default function DentalModulePage() {
               </button>
             </div>
 
+            <InsuranceRulesAlert
+              insurerNames={[
+                coverage?.insurerName,
+                selectedPatient.supplementaryInsurances[0]?.insurerName,
+                selectedPatient.supplementaryInsurances[1]?.insurerName,
+              ]}
+            />
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
               {/* Up to 2 Supplementary Insurances */}
               <div className="lg:col-span-6 space-y-3">
-                <div className="font-bold text-slate-700">بیمه‌های تکمیلی پرونده (۱ و ۲)</div>
+                <div className="font-bold text-slate-700">
+                  بیمه‌های تکمیلی پرونده (۱ و ۲) با فرانشیز و سقف اختصاصی فرد
+                </div>
                 {[0, 1].map((slotIdx) => {
                   const slot = selectedPatient.supplementaryInsurances[slotIdx];
+                  const consumed = slot.consumedAmount ?? 0;
+                  const remaining =
+                    slot.ceilingAmount > 0 ? Math.max(0, slot.ceilingAmount - consumed) : 0;
+                  const exhausted =
+                    slot.insurerName !== 'ندارد' &&
+                    slot.ceilingAmount > 0 &&
+                    consumed >= slot.ceilingAmount;
                   return (
                     <div
                       key={slotIdx}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/70"
+                      className={`p-3 rounded-xl border space-y-2.5 ${
+                        exhausted
+                          ? 'bg-rose-50/70 border-rose-300'
+                          : 'bg-slate-50 border-slate-200/70'
+                      }`}
                     >
-                      <div>
-                        <label className="block text-[11px] text-slate-500 mb-1">
-                          نام بیمه تکمیلی {toPersianDigits(slotIdx + 1)}
-                        </label>
-                        <select
-                          value={slot.insurerName}
-                          onChange={(e) => {
-                            const next: typeof selectedPatient.supplementaryInsurances = [
-                              { ...selectedPatient.supplementaryInsurances[0] },
-                              { ...selectedPatient.supplementaryInsurances[1] },
-                            ];
-                            next[slotIdx].insurerName = e.target.value;
-                            updatePatient(selectedPatient.id, {
-                              supplementaryInsurances: next,
-                            });
-                          }}
-                          className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
-                        >
-                          {SUPPLEMENTARY_INSURERS.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">
+                            بیمه تکمیلی {toPersianDigits(slotIdx + 1)}
+                          </label>
+                          <select
+                            value={slot.insurerName}
+                            onChange={(e) => {
+                              const next: typeof selectedPatient.supplementaryInsurances = [
+                                { ...selectedPatient.supplementaryInsurances[0] },
+                                { ...selectedPatient.supplementaryInsurances[1] },
+                              ];
+                              next[slotIdx].insurerName = e.target.value;
+                              updatePatient(selectedPatient.id, {
+                                supplementaryInsurances: next,
+                              });
+                            }}
+                            className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                          >
+                            {SUPPLEMENTARY_INSURERS.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">
+                            فرانشیز بیمار (٪)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={slot.franchisePercent ?? 20}
+                            onChange={(e) => {
+                              const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                              const next: typeof selectedPatient.supplementaryInsurances = [
+                                { ...selectedPatient.supplementaryInsurances[0] },
+                                { ...selectedPatient.supplementaryInsurances[1] },
+                              ];
+                              next[slotIdx].franchisePercent = pct;
+                              updatePatient(selectedPatient.id, {
+                                supplementaryInsurances: next,
+                              });
+                            }}
+                            className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">
+                            سقف تعهد (تومان)
+                          </label>
+                          <input
+                            type="text"
+                            value={slot.ceilingAmount || ''}
+                            onChange={(e) => {
+                              const val =
+                                parseInt(toEnglishDigits(e.target.value).replace(/[^\d]/g, ''), 10) ||
+                                0;
+                              const next: typeof selectedPatient.supplementaryInsurances = [
+                                { ...selectedPatient.supplementaryInsurances[0] },
+                                { ...selectedPatient.supplementaryInsurances[1] },
+                              ];
+                              next[slotIdx].ceilingAmount = val;
+                              updatePatient(selectedPatient.id, {
+                                supplementaryInsurances: next,
+                              });
+                            }}
+                            placeholder="0"
+                            className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">
+                            تاریخ اعتبار
+                          </label>
+                          <input
+                            type="text"
+                            value={slot.validUntil}
+                            onChange={(e) => {
+                              const next: typeof selectedPatient.supplementaryInsurances = [
+                                { ...selectedPatient.supplementaryInsurances[0] },
+                                { ...selectedPatient.supplementaryInsurances[1] },
+                              ];
+                              next[slotIdx].validUntil = e.target.value;
+                              updatePatient(selectedPatient.id, {
+                                supplementaryInsurances: next,
+                              });
+                            }}
+                            placeholder="1405/12/29"
+                            className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-500 mb-1">
-                          سقف تعهد (ریال)
-                        </label>
-                        <input
-                          type="text"
-                          value={slot.ceilingAmount || ''}
-                          onChange={(e) => {
-                            const val =
-                              parseInt(toEnglishDigits(e.target.value).replace(/[^\d]/g, ''), 10) ||
-                              0;
-                            const next: typeof selectedPatient.supplementaryInsurances = [
-                              { ...selectedPatient.supplementaryInsurances[0] },
-                              { ...selectedPatient.supplementaryInsurances[1] },
-                            ];
-                            next[slotIdx].ceilingAmount = val;
-                            updatePatient(selectedPatient.id, {
-                              supplementaryInsurances: next,
-                            });
-                          }}
-                          placeholder="0"
-                          className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-500 mb-1">
-                          تاریخ اعتبار
-                        </label>
-                        <input
-                          type="text"
-                          value={slot.validUntil}
-                          onChange={(e) => {
-                            const next: typeof selectedPatient.supplementaryInsurances = [
-                              { ...selectedPatient.supplementaryInsurances[0] },
-                              { ...selectedPatient.supplementaryInsurances[1] },
-                            ];
-                            next[slotIdx].validUntil = e.target.value;
-                            updatePatient(selectedPatient.id, {
-                              supplementaryInsurances: next,
-                            });
-                          }}
-                          placeholder="1405/12/29"
-                          className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
-                        />
-                      </div>
+                      {slot.insurerName !== 'ندارد' && slot.ceilingAmount > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-200/70 tabular-nums">
+                          <span className="text-slate-600">
+                            مصرف‌شده: <strong>{formatRials(consumed)} تومان</strong> · مانده سقف:{' '}
+                            <strong className={exhausted ? 'text-rose-700' : 'text-teal-700'}>
+                              {formatRials(remaining)} تومان
+                            </strong>
+                          </span>
+                          {exhausted && (
+                            <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white font-bold">
+                              سقف تکمیل شده — غیرقابل تسویه
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1441,7 +1574,7 @@ export default function DentalModulePage() {
                       );
                       return (
                         <option key={srv.id} value={srv.id}>
-                          {srv.title} — {formatRials(price)} ریال
+                          {srv.title} — {formatRials(price)} تومان
                         </option>
                       );
                     })}
@@ -1510,7 +1643,7 @@ export default function DentalModulePage() {
                 <div className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs">
                   <span className="text-indigo-700">هزینه تخمینی کل: </span>
                   <strong className="text-indigo-950 tabular-nums text-sm">
-                    {formatRials(plannedEstimatedTotal)} ریال
+                    {formatRials(plannedEstimatedTotal)} تومان
                   </strong>
                 </div>
               </div>
@@ -1522,7 +1655,7 @@ export default function DentalModulePage() {
                       <th className="py-2.5 px-3 text-start font-medium">دندان / سطح</th>
                       <th className="py-2.5 px-3 text-start font-medium">شرح درمان و توضیحات</th>
                       <th className="py-2.5 px-3 text-start font-medium">دندانپزشک / تاریخ</th>
-                      <th className="py-2.5 px-3 text-end font-medium">هزینه تخمینی (ریال)</th>
+                      <th className="py-2.5 px-3 text-end font-medium">هزینه تخمینی (تومان)</th>
                       <th className="py-2.5 px-3 text-end font-medium">عملیات</th>
                     </tr>
                   </thead>
@@ -1608,182 +1741,222 @@ export default function DentalModulePage() {
                   جدول جامع کاردکس درمان‌های انجام‌شده
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  شامل تاریخ، ثبت سیستمی، دندانپزشک، دستیار، دندان، تعرفه، دستمزد، مواد مصرفی، گرافی، لابراتوار، بیمه، دریافتی و بدهی
+                  انتخاب مستقیم دندان روی شماتیک، محاسبه خودکار مواد مصرفی و گرافی پری‌اپیکال، وضعیت ۳مرحله‌ای لابراتوار و علامت‌گذاری ارسال به بیمه (ردیف‌های آبی آسمانی)
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setAddCompletedOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>ثبت درمان انجام‌شده جدید</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/dental/lab"
+                  prefetch
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold whitespace-nowrap"
+                >
+                  <FlaskConical className="w-3.5 h-3.5" />
+                  <span>صفحه لابراتوار</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setAddCompletedOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>ثبت درمان انجام‌شده جدید</span>
+                </button>
+              </div>
             </div>
 
             {addCompletedOpen && (
               <form
                 onSubmit={handleAddCompletedSubmit}
-                className="p-4 bg-indigo-50/40 border-b border-indigo-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs"
+                className="p-4 sm:p-5 bg-indigo-50/35 border-b border-indigo-100 space-y-4 text-xs"
               >
-                <div>
-                  <label className="block text-slate-600 mb-1">شماره دندان</label>
-                  <input
-                    type="text"
-                    required
-                    value={cdTooth}
-                    onChange={(e) => setCdTooth(e.target.value)}
-                    placeholder="UR-6"
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                {/* Interactive Odontogram inside Completed Service Form */}
+                <div className="bg-white border border-indigo-200/80 rounded-2xl p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">
+                      انتخاب مستقیم شماره دندان از روی شماتیک (چارت دندان)
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold tabular-nums">
+                      دندان انتخاب‌شده: {cdTooth}
+                    </span>
+                  </div>
+                  <OdontogramChart
+                    toothMap={patientToothMap}
+                    selectedToothCode={cdTooth}
+                    selectedSurface={selectedSurface}
+                    onSelectTooth={(q, p, s) => {
+                      setCdTooth(`${q}-${p}`);
+                      setSelectedQuadrant(q);
+                      setSelectedPosition(p);
+                      setSelectedSurface(s);
+                    }}
                   />
                 </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">شرح خدمت</label>
-                  <select
-                    value={cdServiceId}
-                    onChange={(e) => setCdServiceId(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-                  >
-                    {dentalServices.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">دندانپزشک</label>
-                  <select
-                    value={cdDentist}
-                    onChange={(e) => setCdDentist(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-                  >
-                    {dentalPhysicians.map((d) => (
-                      <option key={d.id} value={d.name}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">دستیار</label>
-                  <input
-                    type="text"
-                    value={cdAssistant}
-                    onChange={(e) => setCdAssistant(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">تعداد جلسه</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={cdSessions}
-                    onChange={(e) => setCdSessions(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">هزینه مواد مصرفی (ریال)</label>
-                  <input
-                    type="text"
-                    value={cdConsumablesCost}
-                    onChange={(e) => setCdConsumablesCost(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">
-                    کسر از انبار دندانپزشکی (اختیاری)
-                  </label>
-                  <select
-                    value={cdWarehouseItemId}
-                    onChange={(e) => setCdWarehouseItemId(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="">بدون کسر مستقیم</option>
-                    {dentalWarehouseItems.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name} (موجودی: {toPersianDigits(w.stock)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">مبلغ دریافتی (ریال)</label>
-                  <input
-                    type="text"
-                    value={cdReceived}
-                    onChange={(e) => setCdReceived(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">شماره صفحه دفترچه</label>
-                  <input
-                    type="text"
-                    value={cdBookletPage}
-                    onChange={(e) => setCdBookletPage(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-                  />
-                </div>
-                <div className="flex items-center gap-4 pt-5">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-slate-600 mb-1">شرح خدمت</label>
+                    <select
+                      value={cdServiceId}
+                      onChange={(e) => setCdServiceId(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                    >
+                      {dentalServices.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">دندانپزشک</label>
+                    <select
+                      value={cdDentist}
+                      onChange={(e) => setCdDentist(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                    >
+                      {dentalPhysicians.map((d) => (
+                        <option key={d.id} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">دستیار</label>
                     <input
-                      type="checkbox"
-                      checked={cdRadiography}
-                      onChange={(e) => setCdRadiography(e.target.checked)}
-                      className="accent-teal-700 w-4 h-4"
+                      type="text"
+                      value={cdAssistant}
+                      onChange={(e) => setCdAssistant(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
                     />
-                    <span>گرافی داشت</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-bold text-amber-800">
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">شیفت کاری</label>
+                    <select
+                      value={cdShift}
+                      onChange={(e) => setCdShift(e.target.value as ShiftType)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                    >
+                      {(['morning', 'evening', 'night'] as ShiftType[]).map((sh) => (
+                        <option key={sh} value={sh}>
+                          {SHIFT_LABELS[sh]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">تعداد جلسه</label>
                     <input
-                      type="checkbox"
-                      checked={cdHasLab}
-                      onChange={(e) => setCdHasLab(e.target.checked)}
-                      className="accent-amber-600 w-4 h-4"
+                      type="number"
+                      min={1}
+                      value={cdSessions}
+                      onChange={(e) => setCdSessions(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white tabular-nums"
                     />
-                    <span>لابراتوار داشت؟</span>
-                  </label>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">
+                      ماده مصرفی (کسر و قیمت خودکار از انبار دندانپزشکی)
+                    </label>
+                    <select
+                      value={cdWarehouseItemId}
+                      onChange={(e) => setCdWarehouseItemId(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="">بدون کسر مستقیم کالا</option>
+                      {dentalWarehouseItems.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name} — قیمت خرید {formatRials(w.purchasePrice)} تومان (موجودی: {toPersianDigits(w.stock)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 mb-1">شماره صفحه دفترچه</label>
+                    <input
+                      type="text"
+                      value={cdBookletPage}
+                      onChange={(e) => setCdBookletPage(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 pt-5">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-teal-900">
+                      <input
+                        type="checkbox"
+                        checked={cdRadiography}
+                        onChange={(e) => setCdRadiography(e.target.checked)}
+                        className="accent-teal-700 w-4 h-4"
+                      />
+                      <span>گرافی داشت (+گرافی پری‌اپیکال)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-bold text-amber-800">
+                      <input
+                        type="checkbox"
+                        checked={cdHasLab}
+                        onChange={(e) => setCdHasLab(e.target.checked)}
+                        className="accent-amber-600 w-4 h-4"
+                      />
+                      <span>لابراتوار داشت؟</span>
+                    </label>
+                  </div>
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-slate-600 mb-1">
-                    توضیحات / جزئیات لابراتوار
-                  </label>
-                  <input
-                    type="text"
-                    value={cdHasLab ? cdLabNote : cdNotes}
-                    onChange={(e) =>
-                      cdHasLab ? setCdLabNote(e.target.value) : setCdNotes(e.target.value)
-                    }
-                    placeholder={
-                      cdHasLab ? 'نام لابراتوار، رنگ و تاریخ ارسال...' : 'توضیحات درمان...'
-                    }
-                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-                  />
+
+                {/* Live Auto-Calculation Notice */}
+                <div className="p-3 rounded-xl bg-white border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-900">
+                  <span>
+                    مبلغ مواد مصرفی و هزینه گرافی به‌صورت خودکار محاسبه و روی فاکتور اعمال می‌شود (ثبت دریافتی صرفاً از صندوق تب ۴ انجام می‌گیرد).
+                  </span>
+                  <div className="flex items-center gap-3 font-bold tabular-nums">
+                    {selectedCdWarehouseItem && (
+                      <span>
+                        مواد مصرفی: +{formatRials(selectedCdWarehouseItem.purchasePrice)} تومان
+                      </span>
+                    )}
+                    {cdRadiography && (
+                      <span>گرافی پری‌اپیکال: +{formatRials(paRadiographFee)} تومان</span>
+                    )}
+                  </div>
                 </div>
-                <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddCompletedOpen(false)}
-                    className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer"
-                  >
-                    انصراف
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-medium cursor-pointer"
-                  >
-                    ثبت در کاردکس دیجیتال
-                  </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-600 mb-1">
+                      توضیحات / جزئیات لابراتوار
+                    </label>
+                    <input
+                      type="text"
+                      value={cdHasLab ? cdLabNote : cdNotes}
+                      onChange={(e) =>
+                        cdHasLab ? setCdLabNote(e.target.value) : setCdNotes(e.target.value)
+                      }
+                      placeholder={
+                        cdHasLab ? 'نام لابراتوار، رنگ و توضیحات قالب‌گیری...' : 'توضیحات درمان...'
+                      }
+                      className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+                    />
+                  </div>
+                  <div className="flex items-end justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddCompletedOpen(false)}
+                      className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer"
+                    >
+                      انصراف
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold cursor-pointer"
+                    >
+                      ثبت در کاردکس دیجیتال
+                    </button>
+                  </div>
                 </div>
               </form>
             )}
 
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px] text-start border-collapse min-w-[1450px]">
+              <table className="w-full text-[11px] text-start border-collapse min-w-[1560px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <th className="py-2.5 px-2.5 text-start font-medium">تاریخ</th>
@@ -1793,16 +1966,14 @@ export default function DentalModulePage() {
                     <th className="py-2.5 px-2 text-center font-medium">دندان</th>
                     <th className="py-2.5 px-2.5 text-start font-medium">شرح خدمت</th>
                     <th className="py-2.5 px-2 text-center font-medium">جلسه</th>
-                    <th className="py-2.5 px-2.5 text-end font-medium">تعرفه</th>
+                    <th className="py-2.5 px-2.5 text-end font-medium">تعرفه (تومان)</th>
                     <th className="py-2.5 px-2.5 text-end font-medium">دستمزد</th>
                     <th className="py-2.5 px-2.5 text-end font-medium">مواد مصرفی</th>
                     <th className="py-2.5 px-2 text-center font-medium">گرافی</th>
-                    <th className="py-2.5 px-2.5 text-center font-medium">لابراتوار داشت؟</th>
+                    <th className="py-2.5 px-2.5 text-center font-medium">وضعیت لابراتوار</th>
                     <th className="py-2.5 px-2.5 text-start font-medium">بیمه / شماره</th>
-                    <th className="py-2.5 px-2 text-center font-medium">اعتبار بیمه</th>
                     <th className="py-2.5 px-2 text-center font-medium">صفحه دفترچه</th>
-                    <th className="py-2.5 px-2 text-center font-medium">تاریخ نسخه</th>
-                    <th className="py-2.5 px-2 text-center font-medium">ثبت بیمه‌ای</th>
+                    <th className="py-2.5 px-2 text-center font-medium">ارسال به بیمه</th>
                     <th className="py-2.5 px-2.5 text-end font-medium">دریافتی</th>
                     <th className="py-2.5 px-2.5 text-end font-medium">بدهی</th>
                     <th className="py-2.5 px-2.5 text-start font-medium">توضیحات</th>
@@ -1811,15 +1982,27 @@ export default function DentalModulePage() {
                 <tbody className="divide-y divide-slate-100">
                   {patientCompletedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={20} className="py-8 text-center text-slate-500">
+                      <td colSpan={18} className="py-8 text-center text-slate-500">
                         هنوز درمان انجام‌شده‌ای در کاردکس این بیمار ثبت نشده است.
                       </td>
                     </tr>
                   ) : (
                     patientCompletedRows.map((row) => (
-                      <tr key={row.id} className="hover:bg-indigo-50/25">
+                      <tr
+                        key={row.id}
+                        className={`transition-colors ${
+                          row.sentToInsurance
+                            ? 'bg-sky-50/95 hover:bg-sky-100/70'
+                            : 'hover:bg-indigo-50/25'
+                        }`}
+                      >
                         <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap">
-                          {toPersianDigits(row.date)}
+                          <div>{toPersianDigits(row.date)}</div>
+                          {row.sentToInsurance && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-bold">
+                              ارسال به بیمه
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-center">
                           <input
@@ -1841,6 +2024,11 @@ export default function DentalModulePage() {
                         </td>
                         <td className="py-2.5 px-2.5 font-bold text-slate-900">
                           {row.serviceDescription}
+                          {row.radiography && (
+                            <span className="ms-1.5 text-[10px] font-medium text-teal-700">
+                              (+گرافی PA)
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-center tabular-nums">
                           {toPersianDigits(row.sessionsCount)}
@@ -1864,18 +2052,24 @@ export default function DentalModulePage() {
                           />
                         </td>
                         <td className="py-2.5 px-2.5 text-center whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => toggleDentalServiceFlag(row.id, 'hasLaboratory')}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium cursor-pointer ${
-                              row.hasLaboratory
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-slate-50 text-slate-500 border border-slate-200'
-                            }`}
-                          >
-                            <FlaskConical className="w-3 h-3" />
-                            <span>{row.hasLaboratory ? 'بله (لابراتوار)' : 'خیر'}</span>
-                          </button>
+                          {row.hasLaboratory ? (
+                            <Link
+                              href="/dental/lab"
+                              prefetch
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                            >
+                              <FlaskConical className="w-3 h-3" />
+                              <span>{LAB_STAGE_LABELS[row.labStage ?? 'molded']}</span>
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => toggleDentalServiceFlag(row.id, 'hasLaboratory')}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium bg-slate-50 text-slate-500 border border-slate-200 cursor-pointer"
+                            >
+                              <span>ندارد</span>
+                            </button>
+                          )}
                         </td>
                         <td className="py-2.5 px-2.5 whitespace-nowrap">
                           <div className="font-medium text-slate-800">{row.insurerName}</div>
@@ -1883,25 +2077,34 @@ export default function DentalModulePage() {
                             {toPersianDigits(row.insuranceNumber)}
                           </div>
                         </td>
-                        <td className="py-2.5 px-2 text-center tabular-nums whitespace-nowrap">
-                          {toPersianDigits(row.insuranceExpiry)}
-                        </td>
                         <td className="py-2.5 px-2 text-center tabular-nums">
                           {toPersianDigits(row.bookletPage)}
                         </td>
-                        <td className="py-2.5 px-2 text-center tabular-nums whitespace-nowrap">
-                          {toPersianDigits(row.prescriptionDate)}
-                        </td>
-                        <td className="py-2.5 px-2 text-center">
-                          <input
-                            type="checkbox"
-                            checked={row.insuranceRegistered}
-                            onChange={() =>
-                              toggleDentalServiceFlag(row.id, 'insuranceRegistered')
-                            }
-                            className="accent-teal-700 cursor-pointer"
-                            aria-label="ثبت بیمه‌ای"
-                          />
+                        <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                          {canMarkInsurance ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                markDentalServiceSentToInsurance(row.id, !row.sentToInsurance)
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                                row.sentToInsurance
+                                  ? 'bg-sky-700 text-white hover:bg-sky-800'
+                                  : 'bg-white border border-sky-300 text-sky-800 hover:bg-sky-50'
+                              }`}
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>{row.sentToInsurance ? 'ارسال‌شده' : 'ثبت ارسال بیمه'}</span>
+                            </button>
+                          ) : (
+                            <span
+                              className={`text-[11px] font-bold ${
+                                row.sentToInsurance ? 'text-sky-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {row.sentToInsurance ? 'ارسال‌شده به بیمه' : 'در انتظار بررسی بیمه'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2.5 text-end tabular-nums font-bold text-emerald-700">
                           {formatRials(row.receivedAmount)}
@@ -2095,7 +2298,11 @@ export default function DentalModulePage() {
               </div>
             )}
 
-            {/* Insurer & Discount Group Controls */}
+            <InsuranceRulesAlert
+              insurerNames={[checkoutInsurer, activeSupSlot?.insurerName]}
+            />
+
+            {/* Insurer, Discount Group & Supplementary Slot Controls */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-slate-500 mb-1">تعرفه بیمه پایه</label>
@@ -2126,15 +2333,54 @@ export default function DentalModulePage() {
                 </select>
               </div>
               <div>
-                <label className="block text-slate-500 mb-1">سهم بیمه تکمیلی (ریال)</label>
-                <input
-                  type="text"
-                  value={checkoutSupShare}
-                  onChange={(e) => setCheckoutSupShare(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg tabular-nums"
-                />
+                <label className="block text-slate-500 mb-1">بیمه تکمیلی فعال در تسویه</label>
+                <select
+                  value={selectedSupSlotIdx}
+                  onChange={(e) => setSelectedSupSlotIdx(Number(e.target.value) as -1 | 0 | 1)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value={-1}>بدون اعمال بیمه تکمیلی</option>
+                  {[0, 1].map((idx) => {
+                    const s = selectedPatient.supplementaryInsurances[idx];
+                    return (
+                      <option key={idx} value={idx}>
+                        تکمیلی {toPersianDigits(idx + 1)}: {s.insurerName} (فرانشیز {toPersianDigits(s.franchisePercent ?? 20)}٪)
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
             </div>
+
+            {activeSupSlot && activeSupSlot.insurerName !== 'ندارد' && (
+              <div
+                className={`p-3 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 tabular-nums ${
+                  supCalc.isCeilingExhausted
+                    ? 'bg-rose-50 border-rose-300 text-rose-800 font-bold'
+                    : 'bg-teal-50/70 border-teal-200 text-teal-900'
+                }`}
+              >
+                {supCalc.isCeilingExhausted ? (
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      سقف تعهد {activeSupSlot.insurerName} ({formatRials(activeSupSlot.ceilingAmount)} تومان) تکمیل شده است و امکان تسویه جدید با این بیمه وجود ندارد.
+                    </span>
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      بیمه تکمیلی <strong>{activeSupSlot.insurerName}</strong> · فرانشیز بیمار:{' '}
+                      <strong>{toPersianDigits(activeSupSlot.franchisePercent ?? 20)}٪</strong> · مانده سقف:{' '}
+                      <strong>{formatRials(supCalc.remainingCeiling)} تومان</strong>
+                    </span>
+                    <span className="font-bold text-teal-800">
+                      سهم محاسبه‌شده تکمیلی: {formatRials(supShareNum)} تومان
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Quick Add Dental Service to Invoice */}
             <div className="space-y-2">
@@ -2214,24 +2460,70 @@ export default function DentalModulePage() {
               </div>
             </div>
 
+            {/* Dentist vs Clinic Discount Split (whenever discount > 0) */}
+            {totalDiscount > 0 && (
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-amber-950">
+                    تفکیک سهم تخفیف دندانپزشکی (کسر خودکار از پورسانت دندانپزشک)
+                  </span>
+                  <span className="text-[11px] font-bold text-amber-800 tabular-nums">
+                    کل تخفیف: {formatRials(totalDiscount)} تومان
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-amber-900 mb-1">
+                      درصد سهم دندانپزشک از تخفیف (٪)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={clampedDentistDiscountPct}
+                      onChange={(e) => setDentistDiscountPct(Number(e.target.value) || 0)}
+                      className="w-full px-3 py-1.5 border border-amber-300 rounded-lg bg-white tabular-nums font-bold"
+                    />
+                    <div className="text-[11px] text-rose-700 mt-1 tabular-nums">
+                      مبلغ کسر از پورسانت دندانپزشک: {formatRials(dentistDiscountAmount)} تومان
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-amber-900 mb-1">
+                      درصد سهم کلینیک از تخفیف (محاسبه خودکار)
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${toPersianDigits(clinicDiscountPct)}٪`}
+                      className="w-full px-3 py-1.5 border border-amber-200 rounded-lg bg-amber-50/50 tabular-nums font-bold text-slate-700"
+                    />
+                    <div className="text-[11px] text-slate-600 mt-1 tabular-nums">
+                      مبلغ سهم کلینیک: {formatRials(clinicDiscountAmount)} تومان
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Totals Summary */}
             <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
               <div>
                 <div className="text-[11px] text-slate-500">سهم کل بیمه</div>
                 <div className="font-bold text-teal-700 tabular-nums mt-0.5">
-                  {formatRials(totalOrgShare)} ریال
+                  {formatRials(totalOrgShare)} تومان
                 </div>
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">تخفیف اعمال‌شده</div>
                 <div className="font-bold text-indigo-600 tabular-nums mt-0.5">
-                  {formatRials(totalDiscount)} ریال
+                  {formatRials(totalDiscount)} تومان
                 </div>
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">قابل پرداخت بیمار</div>
                 <div className="font-bold text-slate-900 text-sm tabular-nums mt-0.5">
-                  {formatRials(totalPatientPayable)} ریال
+                  {formatRials(totalPatientPayable)} تومان
                 </div>
               </div>
             </div>
@@ -2249,7 +2541,7 @@ export default function DentalModulePage() {
                     onClick={() => setPayAmountInput(String(remainingToSettle))}
                     className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer tabular-nums"
                   >
-                    پر کردن مانده ({formatRials(remainingToSettle)} ریال)
+                    پر کردن مانده ({formatRials(remainingToSettle)} تومان)
                   </button>
                 )}
               </div>
@@ -2270,7 +2562,7 @@ export default function DentalModulePage() {
                   type="text"
                   value={payAmountInput}
                   onChange={(e) => setPayAmountInput(e.target.value)}
-                  placeholder="مبلغ (ریال)"
+                  placeholder="مبلغ (تومان)"
                   className="px-3 py-2 border border-slate-200 rounded-lg bg-white tabular-nums"
                 />
                 <button
@@ -2340,7 +2632,7 @@ export default function DentalModulePage() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-emerald-700 tabular-nums">
-                        {formatRials(p.amount)} ریال
+                        {formatRials(p.amount)} تومان
                       </span>
                       <button
                         type="button"
